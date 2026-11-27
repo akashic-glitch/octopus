@@ -1,0 +1,5 @@
+/octopus
+/data/
+.env
+salesforce/.sf/
+salesforce/.sfdx/

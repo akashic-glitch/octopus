@@ -1,0 +1,186 @@
+<template>
+    <lightning-card title={title} icon-name="utility:sparkles">
+        <lightning-button-icon
+            slot="actions"
+            icon-name="utility:refresh"
+            alternative-text="Refresh suggestions"
+            onclick={handleRefresh}
+        ></lightning-button-icon>
+
+        <div class="slds-p-horizontal_medium">
+            <template lwc:if={error}>
+                <p class="slds-text-color_error">{error}</p>
+            </template>
+            <template lwc:elseif={loading}>
+                <div class="slds-is-relative slds-p-vertical_large">
+                    <lightning-spinner alternative-text="Loading suggestions" size="small"></lightning-spinner>
+                </div>
+            </template>
+            <template lwc:elseif={hasSuggestions}>
+                <template for:each={cards} for:item="card">
+                    <article key={card.id} class="suggestion slds-box slds-box_small slds-m-bottom_small slds-is-relative">
+                        <template lwc:if={card.busy}>
+                            <lightning-spinner alternative-text="Working" size="small"></lightning-spinner>
+                        </template>
+
+                        <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                            <h3 class="slds-text-heading_small">{card.actionLabel}</h3>
+                            <template lwc:if={card.confidenceText}>
+                                <lightning-badge label={card.confidenceText}></lightning-badge>
+                            </template>
+                        </div>
+
+                        <template lwc:if={card.rationale}>
+                            <p class="slds-m-top_x-small">{card.rationale}</p>
+                        </template>
+                        <template lwc:if={card.evidence}>
+                            <blockquote class="evidence slds-m-vertical_x-small">“{card.evidence}”</blockquote>
+                        </template>
+                        <template lwc:if={card.cannotReview}>
+                            <p class="slds-text-color_weak slds-text-body_small">Assigned to {card.assignedTo}</p>
+                        </template>
+
+                        <!-- Proposed values, read only -->
+                        <template lwc:if={card.isView}>
+                            <div class="slds-m-vertical_x-small">
+                                <template for:each={card.visibleFields} for:item="field">
+                                    <div key={field.key} class="slds-grid slds-gutters_xx-small slds-m-bottom_xx-small">
+                                        <div class="slds-col slds-size_1-of-3 slds-text-color_weak">{field.label}</div>
+                                        <div class="slds-col slds-size_2-of-3 field-value">{field.displayValue}</div>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+
+                        <!-- Editable form -->
+                        <template lwc:if={card.isEdit}>
+                            <div class="slds-m-vertical_x-small">
+                                <template for:each={card.fields} for:item="field">
+                                    <div key={field.key} class="slds-m-bottom_x-small">
+                                        <template lwc:if={field.isTextarea}>
+                                            <lightning-textarea
+                                                label={field.label}
+                                                value={field.value}
+                                                required={field.required}
+                                                max-length={field.maxLength}
+                                                data-id={card.id}
+                                                data-key={field.key}
+                                                data-type={field.type}
+                                                onchange={handleFieldChange}
+                                            ></lightning-textarea>
+                                        </template>
+                                        <template lwc:elseif={field.isPicklist}>
+                                            <lightning-combobox
+                                                label={field.label}
+                                                options={field.options}
+                                                value={field.value}
+                                                required={field.required}
+                                                data-id={card.id}
+                                                data-key={field.key}
+                                                data-type={field.type}
+                                                onchange={handleFieldChange}
+                                            ></lightning-combobox>
+                                        </template>
+                                        <template lwc:elseif={field.isMultipicklist}>
+                                            <lightning-checkbox-group
+                                                label={field.label}
+                                                options={field.options}
+                                                value={field.multiValue}
+                                                required={field.required}
+                                                data-id={card.id}
+                                                data-key={field.key}
+                                                data-type={field.type}
+                                                onchange={handleFieldChange}
+                                            ></lightning-checkbox-group>
+                                        </template>
+                                        <template lwc:elseif={field.isCheckbox}>
+                                            <lightning-input
+                                                type="checkbox"
+                                                label={field.label}
+                                                checked={field.checked}
+                                                data-id={card.id}
+                                                data-key={field.key}
+                                                data-type={field.type}
+                                                onchange={handleFieldChange}
+                                            ></lightning-input>
+                                        </template>
+                                        <template lwc:elseif={field.isReadOnly}>
+                                            <lightning-input label={field.label} value={field.value} readonly></lightning-input>
+                                        </template>
+                                        <template lwc:else>
+                                            <lightning-input
+                                                type={field.inputType}
+                                                step="any"
+                                                label={field.label}
+                                                value={field.value}
+                                                required={field.required}
+                                                max-length={field.maxLength}
+                                                data-id={card.id}
+                                                data-key={field.key}
+                                                data-type={field.type}
+                                                onchange={handleFieldChange}
+                                            ></lightning-input>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+
+                        <!-- Dismiss form -->
+                        <template lwc:if={card.isDismiss}>
+                            <div class="slds-m-vertical_x-small">
+                                <lightning-combobox
+                                    label="Reason"
+                                    options={dismissReasons}
+                                    value={card.reason}
+                                    required
+                                    data-id={card.id}
+                                    onchange={handleReasonChange}
+                                ></lightning-combobox>
+                                <lightning-textarea
+                                    label="Note"
+                                    value={card.note}
+                                    required={card.noteRequired}
+                                    max-length="255"
+                                    data-id={card.id}
+                                    onchange={handleNoteChange}
+                                ></lightning-textarea>
+                            </div>
+                        </template>
+
+                        <template lwc:if={card.message}>
+                            <div class={card.messageClass} role="alert">{card.message}</div>
+                        </template>
+
+                        <!-- Buttons -->
+                        <div class="slds-m-top_x-small">
+                            <template lwc:if={card.isView}>
+                                <lightning-button variant="brand" label={card.applyLabel} data-id={card.id}
+                                    disabled={card.actionDisabled} onclick={handleApply}></lightning-button>
+                                <lightning-button class="slds-m-left_x-small" label="Edit" data-id={card.id}
+                                    disabled={card.actionDisabled} onclick={handleEdit}></lightning-button>
+                                <lightning-button class="slds-m-left_x-small" label="Dismiss" data-id={card.id}
+                                    disabled={card.actionDisabled} onclick={handleDismissStart}></lightning-button>
+                            </template>
+                            <template lwc:if={card.isEdit}>
+                                <lightning-button variant="brand" label={card.applyLabel} data-id={card.id}
+                                    disabled={card.actionDisabled} onclick={handleApply}></lightning-button>
+                                <lightning-button class="slds-m-left_x-small" label="Cancel" data-id={card.id}
+                                    onclick={handleCancel}></lightning-button>
+                            </template>
+                            <template lwc:if={card.isDismiss}>
+                                <lightning-button variant="destructive-text" label="Dismiss suggestion" data-id={card.id}
+                                    disabled={card.actionDisabled} onclick={handleDismissConfirm}></lightning-button>
+                                <lightning-button class="slds-m-left_x-small" label="Cancel" data-id={card.id}
+                                    onclick={handleCancel}></lightning-button>
+                            </template>
+                        </div>
+                    </article>
+                </template>
+            </template>
+            <template lwc:else>
+                <p class="slds-text-color_weak slds-p-vertical_small">No suggestions waiting for review.</p>
+            </template>
+        </div>
+    </lightning-card>
+</template>

@@ -1,0 +1,54 @@
+# Octopus: polls Salesforce for new session notes and writes Suggestion__c
+# records. Its own Fly app, separate from the mobile app's server (separate
+# secrets). It takes no inbound traffic: there is no [http_service], so no
+# public address; the health check runs inside Fly.
+#
+# One-time setup (not done yet):
+#   fly apps create octopus
+#   fly volumes create octopus_data --region syd --size 1   # holds the checkpoint
+#   fly secrets set SF_LOGIN_URL=https://<my-domain>.my.salesforce.com \
+#                   SF_CLIENT_ID=... SF_CLIENT_SECRET=...
+#   fly deploy --ha=false
+#
+# Run exactly ONE machine. Never `fly scale count 2`, and keep --ha=false
+# (Fly otherwise starts two machines on a first deploy). The checkpoint lives
+# on this machine's volume, and Process assumes no other Octopus is writing:
+# it checks whether a note version has suggestions, then upserts. Two pollers
+# on the same note could interleave so that one upserts over a suggestion the
+# other created and a practitioner has since reviewed, putting it back to
+# Shadow/Pending with Octopus's payload. A second instance needs a lock (or a
+# change to insert-only writes) first.
+
+app = 'octopus'
+primary_region = 'syd'
+
+[build]
+
+[env]
+  CHECKPOINT_PATH = '/data/checkpoint.json'
+  POLL_INTERVAL = '90s'
+  ORG_TIMEZONE = 'Australia/Sydney'
+  ALLOW_LIVE = 'false' # everything stays Shadow until an action type is approved for Live
+  LOG_LEVEL = 'info'
+
+[mounts]
+  source = 'octopus_data'
+  destination = '/data'
+
+[[restart]]
+  policy = 'always'
+
+[checks]
+  [checks.health]
+    type = 'http'
+    port = 8080
+    path = '/healthz'
+    method = 'get'
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '30s'
+
+[[vm]]
+  memory = '256mb'
+  cpu_kind = 'shared'
+  cpus = 1

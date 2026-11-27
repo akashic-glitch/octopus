@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Escalate_On_Dismiss__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Experimental; notify a lead when dismissed</description>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Escalate On Dismiss</label>
+    <type>Checkbox</type>
+</CustomField>

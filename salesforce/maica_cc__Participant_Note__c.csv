@@ -1,0 +1,16 @@
+Field Label,Field Name,Data Type
+Appointment,maica_cc__Appointment__c,Lookup(Appointment)
+Appointment Date,Appointment_Date__c,Formula (Date)
+Billable Participant Note,maica_cc__Billable_Participant_Note__c,Checkbox
+Category,maica_cc__Category__c,Picklist
+Contact,maica_cc__Contact__c,Lookup(Contact)
+Created By,CreatedById,Lookup(User)
+Goal Description,maica_cc__Goal_Description__c,Formula (Text)
+Interaction Type,maica_cc__Interaction_Type__c,Picklist
+Last Modified By,LastModifiedById,Lookup(User)
+Notes,maica_cc__Notes__c,Rich Text Area(131072)
+Owner,OwnerId,"Lookup(User,Group)"
+Participant Goal,maica_cc__Participant_Goal__c,Lookup(Participant Goal)
+Participant Note ID,Name,Auto Number
+Send CM Note,Send_CM_Note__c,Checkbox
+Service Type,Service_Type__c,Formula (Text)

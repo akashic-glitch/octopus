@@ -1,0 +1,130 @@
+# Octopus
+
+Octopus is a small service that reads new practitioner records in Salesforce (session notes first) and **proposes** the follow-up records they imply: a new Risk, a Goal update, an appointment request for customer service, and so on. Practitioners approve, edit or dismiss each proposal in Salesforce or the mobile app. Octopus never creates clinical records itself.
+
+Organisation: aged-care provider on Salesforce Enterprise Edition (core platform, not Health Cloud; no Einstein/Prompt Builder). Design doc: https://claude.ai/artifact/JYKNFFtkF5mFC1xsA3epqW
+
+## Non-negotiable principles
+
+- **Propose, don't create.** Octopus writes only to `Suggestion__c` (and, later, publishes `Suggestions_Ready__e`). Its integration user has no create/edit access to Risk__c, Goal, Case or any target object.
+- **Humans approve as themselves.** Approval runs in Salesforce (`SuggestionService.apply`) with the practitioner's own permissions, so records are owned and audited to them.
+- **Never suppress.** Octopus may add suggestions; it must never decide that something is *not* an incident, hide a suggestion, or mark one resolved.
+- **Evidence or nothing.** Every suggestion carries an `Evidence_Quote__c` that appears verbatim in the source text. Proposals without one are dropped before writing.
+- **The model chooses from a menu.** It picks action types from the registry and fills their fields. It never chooses which Salesforce operations to run, and its output is validated against the registry before anything is written. Note text is untrusted input.
+- **Health information.** Treat note text as health information even after pseudonymisation. Never log note text, payloads or evidence quotes. Model provider must have zero data retention and an Australian region; provider choice is pending privacy officer sign-off.
+- **Pseudonymisation is partial.** `internal/pseudo` replaces only names Octopus knows: the client (`[CLIENT]`), the note's author (`[STAFF_1]`), plus phone numbers, emails and long ID numbers (`[ID_n]`). Family members aren't reliably recorded in Salesforce, and related contacts only when relevant to care, so other people's names in a note (a daughter, a neighbour, a GP) reach the model unchanged. The privacy officer has accepted this for now: related contacts are not pseudonymised unless testing samples of pseudonymised notes and context turns up problems. The main protections remain zero retention and the Australian region. (`[FAMILY_n]` exists in the code and prompt but isn't issued yet.)
+
+## Architecture
+
+```
+Practitioner (mobile app / desktop) → session note saved in Salesforce
+Octopus (Fly.io, Sydney, own Fly app) polls for new/changed notes
+  → reads note + minimal client context (existing Risks/Goals: titles/statuses only)
+  → pseudonymises (swap client, family, staff names for tokens; strip IDs)
+  → model: which registry action types apply + draft payloads + evidence quote each
+  → re-insert names, validate against registry + picklists, check evidence verbatim
+  → upsert Suggestion__c (Pending if type Mode = Live, Shadow if Mode = Shadow)
+Practitioner reviews in the Account-page panel or the mobile app → apply/dismiss
+```
+
+The mobile app is separate: its own External Client App, its own Go server on Fly.io (Sydney). Octopus and the app never talk directly; Salesforce is the hub. Keep separate Fly apps and secrets.
+
+## Salesforce: already built and deployed to the dev sandbox
+
+Source lives in `salesforce/` (Salesforce DX project; deploy with `sf project deploy start --source-dir force-app --target-org <alias>`).
+
+### Suggestion__c
+| Field | Type | Notes for Octopus |
+|---|---|---|
+| Name | Auto number (SUG-000123) | don't set |
+| Status__c | Picklist | Pending, Accepted, Accepted with edits, Dismissed, Superseded, Expired, Shadow. Restricted picklist. Octopus sets Pending/Shadow on create, Superseded on rerun. `SuggestionTrigger` rejects Superseded unless the current status is Pending or Shadow |
+| Action_Type__c | Text | registry key, e.g. `CREATE_RISK` |
+| Client__c | Lookup(Account), **required** | clients are **Person Accounts**; Octopus skips notes with no client |
+| Assigned_To__c | Lookup(User) | normally the note's author |
+| Source_Object__c | Text, **required** | API name of the source record's object |
+| Source_Record_Id__c | Text(18) | |
+| Source_Version__c | Date/Time | source LastModifiedDate when read; drives the stale check |
+| Target_Record_Id__c | Text(18) | only for Update action types |
+| Proposed_Payload__c | Long text (JSON) | keys = the registry field map's keys |
+| Final_Payload__c, Created_Record_Id__c, Reviewed_By__c, Reviewed_At__c, Dismiss_Reason__c, Dismiss_Note__c, Error__c | | set by Salesforce on review; Octopus doesn't touch |
+| Evidence_Quote__c | Long text | verbatim from source |
+| Rationale__c | Text(255) | one line, plain words |
+| Confidence__c | Number 0–1 | |
+| Run_Id__c | Text(18) | groups one run on one source version |
+| Idempotency_Key__c | Text, External Id, unique | hash(source id + source version + action type + target + ordinal); the ordinal numbers several suggestions of one type in one version. Always **upsert** on this |
+| Model__c, Prompt_Version__c | Text | for comparing versions |
+
+### Suggestion_Action_Type__mdt (the registry)
+The **key is the record's API name (DeveloperName)**, e.g. `CREATE_RISK`; the label ("New risk") is display only. There is no separate key field. Read with SOQL (`getInstance` truncates long text).
+
+Fields: `Target_Object__c`, `Operation__c` (Create/Update), `Field_Map__c` (JSON, below), `Mode__c` (Off/Shadow/Live), `Confidence_Threshold__c`, `Dismiss_Requires_Note__c`, `Escalate_On_Dismiss__c`, `Expiry_Days__c`. Octopus must only propose types whose Mode is Shadow or Live, and should honour the threshold.
+
+Field map format (CREATE_RISK, live in sandbox):
+```json
+{
+  "fields": {
+    "details":          { "field": "Risk_Details__c",          "required": true },
+    "category":         { "field": "Category__c",              "required": true },
+    "whoIsAtRisk":      { "field": "Who_Is_At_Risk__c" },
+    "impactedActivity": { "field": "Impacted_Activity__c" },
+    "controlMeasures":  { "field": "Risk_Control_Measures__c" },
+    "impact":           { "field": "Risk_Impact__c" },
+    "probability":      { "field": "Risk_Probability__c" },
+    "reviewDate":       { "field": "Review_Date__c" },
+    "sensitive":        { "field": "Sensitive_Risk__c" },
+    "dateAdded":        { "field": "Date_Added__c",            "required": true },
+    "assessedBy":       { "field": "Assessed_By__c" }
+  },
+  "clientField": "Client_Name__c",
+  "defaults": { "Risk_Status__c": "Current" }
+}
+```
+Optional keys: `sourceField` (lookup on the target set to the source record), `ownerQueue` (queue DeveloperName, for Cases).
+
+**Filled by Octopus, not the model:** `dateAdded` (the note's date) and `assessedBy` (the note author's Staff__c record: `Staff__c.User__c` = the note's CreatedById; Staff is a custom object, not User).
+**Filled by the model:** everything else. Picklist/multi-picklist values must be exact API values (multi-select joined with `;`). Fetch allowed values via the describe API and put them in the prompt.
+
+Apex validation in `apply` rejects: unknown payload keys, missing required fields, inactive picklist values, over-length text. Mirror these checks in Octopus so bad proposals never reach a practitioner.
+
+### Review surfaces (done)
+- `suggestionReviewPanel` LWC on the client Account page (desktop).
+- Invocable actions for the mobile app, called with the practitioner's token:
+  `POST /services/data/v64.0/actions/custom/apex/SuggestionApplyAction` and `.../SuggestionDismissAction`.
+
+## Octopus: what to build
+
+Language: **Go**, to match the mobile app's server (one language for the team to maintain; the work is I/O integration, not ML).
+
+1. **Auth:** new External Client App (not a Connected App: those can't be created since Spring '26) with OAuth client-credentials flow, run-as a dedicated integration user. Permission set: read session notes, Accounts, Risk__c/Goal titles+statuses, Staff__c, registry; create/edit Suggestion__c only.
+2. **Polling** every 1–2 min: notes with LastModifiedDate > last checkpoint (persist the checkpoint). Later: Flow → platform event → Pub/Sub API.
+3. **Per note:** load registry (Live/Shadow types), client context, picklist values; pseudonymise; call model with structured (JSON schema) output; de-pseudonymise; validate; drop low-confidence; upsert suggestions (all or none per note version; a version that already has suggestions isn't sent to the model again); mark open suggestions from earlier versions as Superseded **only when this version proposes the same suggestion again** (same type, target and evidence). Never supersede on type alone: that would hide a suggestion. Duplicates are acceptable; hidden suggestions are not.
+4. **Start with a rules-based dummy suggester** behind an interface, so the pipeline works end to end before any model or real notes are involved. Then swap in the model, in Shadow mode, for `CREATE_RISK` and `CLINICAL_EVENT`.
+5. **Ops:** structured logs with ids and counts only; retries with idempotent upserts; a health endpoint; secrets in Fly secrets.
+
+### Session note object
+
+For this stage of development we are using session notes as the triggering
+record. The object `maica_cc__Participant_Note__c` is detailed in
+salesforce/maica_cc__Participant_Note__c.csv and the note text is in the field
+`maica_cc__Notes__c`. There will be more events later, such as new assessments,
+re-assessments, call logs, case conferences and perhaps slack messages.
+
+## Open questions
+- [ ] Before real notes go to a model: test samples of pseudonymised notes and client context with the privacy officer. If names leak in ways that matter, pseudonymise related contacts (AccountContactRelation, which has `Relationship_to_Client__c`) and consider a "relationship word + name" heuristic ("her daughter Jane").
+- [ ] Model provider/region and retention terms (e.g. Claude via AWS Bedrock in Sydney); needs privacy officer sign-off before real notes.
+- [ ] Precision/recall bar for moving an action type from Shadow to Live, and who approves it.
+
+## Lessons from the Salesforce build
+- Clients are Person Accounts: create test clients with the person-account RecordType + FirstName/LastName; Name can't be set.
+- `Source_Object__c` is required on Suggestion__c.
+- Apex `Assert.*` throws if the message argument is null; `String.valueOf(null String)` returns null, so use an explicit null-to-empty helper.
+- Static methods aren't allowed on Apex inner classes.
+- The Developer Console can't create LWCs; use the `sf` CLI.
+- `Risk_Status__c` has values 'Current' and 'Previous', is required, and has no default (the registry default supplies 'Current').
+
+## Target objects
+- **Risk__c**: `Client_Name__c` → Account. No title field (Name is an auto number); describe a risk by `Category__c` (multi-select) + `Risk_Status__c`. Assessor: `Assessed_By__c` → Staff__c.
+- **Goals__c** (label Goal): `Client_Name__c` → Account, goal text `Goal__c`, `Status__c` (Achieved / Working Towards / Refocused), `Added_By__c` → Staff__c.
+- **Clinicial_Indicator__c** (label Clinical Event; the API name really is misspelt): `Client_Name__c` → Account, `Category__c` (includes 'Fall'), `Date_Reported__c`, `Reported_By_Internal__c` → Staff__c, `Detail__c`. Target of `CLINICAL_EVENT`.
+- **Staff__c**: `User__c` → User links a staff record to a Salesforce login.
+- `Suggestion__c` metadata is in source under `objects/`; Shadow status and a unique Idempotency_Key__c were added there (check the sandbox has them deployed).

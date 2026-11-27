@@ -1,0 +1,296 @@
+{
+ "name": "Risk__c",
+ "fields": [
+  {
+   "name": "Id",
+   "type": "id",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Name",
+   "type": "string",
+   "length": 80,
+   "picklistValues": []
+  },
+  {
+   "name": "Client_Name__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Risk_Probability__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Almost Certain",
+     "active": true
+    },
+    {
+     "value": "Likely",
+     "active": true
+    },
+    {
+     "value": "Possible",
+     "active": true
+    },
+    {
+     "value": "Unlikely",
+     "active": true
+    },
+    {
+     "value": "Rare",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Risk_Impact__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Significant",
+     "active": true
+    },
+    {
+     "value": "Major",
+     "active": true
+    },
+    {
+     "value": "Moderate",
+     "active": true
+    },
+    {
+     "value": "Minor",
+     "active": true
+    },
+    {
+     "value": "Negligible",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Risk_Rating__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Low",
+     "active": true
+    },
+    {
+     "value": "Medium",
+     "active": true
+    },
+    {
+     "value": "High",
+     "active": true
+    },
+    {
+     "value": "Extreme",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Assessed_By__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Date_Added__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Risk_Status__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Current",
+     "active": true
+    },
+    {
+     "value": "Previous",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Risk_Details__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Who_Is_At_Risk__c",
+   "type": "string",
+   "length": 100,
+   "picklistValues": []
+  },
+  {
+   "name": "Risk_Control_Measures__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Impacted_Activity__c",
+   "type": "textarea",
+   "length": 255,
+   "picklistValues": []
+  },
+  {
+   "name": "Risk_Matrix__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Formula_Name__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Assessed_By_External__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Sensitive_Risk__c",
+   "type": "boolean",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Category__c",
+   "type": "multipicklist",
+   "length": 4099,
+   "picklistValues": [
+    {
+     "value": "Falls",
+     "active": true
+    },
+    {
+     "value": "Mental Health",
+     "active": true
+    },
+    {
+     "value": "Cognition",
+     "active": true
+    },
+    {
+     "value": "Mobility",
+     "active": true
+    },
+    {
+     "value": "Social Isolation",
+     "active": true
+    },
+    {
+     "value": "Sensory Impairment",
+     "active": true
+    },
+    {
+     "value": "Medication Management",
+     "active": true
+    },
+    {
+     "value": "Skin Integrity",
+     "active": true
+    },
+    {
+     "value": "Wound Care",
+     "active": true
+    },
+    {
+     "value": "Catheter Care",
+     "active": true
+    },
+    {
+     "value": "Chronic Care",
+     "active": true
+    },
+    {
+     "value": "Home and Hazards",
+     "active": true
+    },
+    {
+     "value": "Manual Handling",
+     "active": true
+    },
+    {
+     "value": "Nutrition and Hydration",
+     "active": true
+    },
+    {
+     "value": "Dysphagia and Choking",
+     "active": true
+    },
+    {
+     "value": "Pain",
+     "active": true
+    },
+    {
+     "value": "Incontinence",
+     "active": true
+    },
+    {
+     "value": "Hospitalisation",
+     "active": true
+    },
+    {
+     "value": "Abuse",
+     "active": true
+    },
+    {
+     "value": "Neglect",
+     "active": true
+    },
+    {
+     "value": "Other",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Comments__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Review_Date__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Reviewed__c",
+   "type": "boolean",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Assessed_By_Formula__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Risk_Rating_Formula__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  }
+ ]
+}

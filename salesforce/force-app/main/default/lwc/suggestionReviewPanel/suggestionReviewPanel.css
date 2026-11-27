@@ -1,0 +1,10 @@
+.evidence {
+    border-left: 3px solid var(--slds-g-color-border-base-4, #c9c9c9);
+    padding: 0.25rem 0.75rem;
+    font-style: italic;
+}
+
+.field-value {
+    white-space: pre-wrap;
+    word-break: break-word;
+}

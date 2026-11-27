@@ -1,0 +1,98 @@
+{
+ "name": "Clinicial_Indicator__c",
+ "fields": [
+  {
+   "name": "Id",
+   "type": "id",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Name",
+   "type": "string",
+   "length": 80,
+   "picklistValues": []
+  },
+  {
+   "name": "Client_Name__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Category__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Complex/Chronic Wound",
+     "active": true
+    },
+    {
+     "value": "Pressure Injury",
+     "active": true
+    },
+    {
+     "value": "Dysphagia/Choking Event",
+     "active": true
+    },
+    {
+     "value": "Fall",
+     "active": true
+    },
+    {
+     "value": "Medication Incident",
+     "active": true
+    },
+    {
+     "value": "Unplanned Hospital Admission",
+     "active": true
+    },
+    {
+     "value": "Nutrition/Hydration Incident",
+     "active": true
+    },
+    {
+     "value": "Diabetes Related Incident",
+     "active": true
+    },
+    {
+     "value": "Significant Pain",
+     "active": true
+    },
+    {
+     "value": "Unplanned Weight Loss",
+     "active": true
+    },
+    {
+     "value": "Polypharmacy and Antipsychotics",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Date_Reported__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Reported_By_Internal__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Reported_By_External__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Detail__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  }
+ ]
+}

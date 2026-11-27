@@ -1,0 +1,355 @@
+// Package sfstore implements pipeline.Store with the Salesforce REST API,
+// as the Octopus integration user.
+package sfstore
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"octopus/internal/notes"
+	"octopus/internal/pipeline"
+	"octopus/internal/registry"
+	"octopus/internal/salesforce"
+)
+
+const (
+	suggestionObject = "Suggestion__c"
+	idempotencyField = "Idempotency_Key__c"
+	sfDateTime       = "2006-01-02T15:04:05.000-0700" // how the REST API returns datetimes
+	soqlDateTime     = "2006-01-02T15:04:05Z"         // SOQL datetime literal (UTC)
+	writeDateTime    = "2006-01-02T15:04:05.000Z"
+)
+
+type Store struct {
+	Client *salesforce.Client
+	// TZ is the org's time zone, used to date a note by its creation time
+	// when it has no appointment date.
+	TZ *time.Location
+}
+
+var _ pipeline.Store = (*Store)(nil)
+
+type noteRow struct {
+	ID               string  `json:"Id"`
+	Name             string  `json:"Name"`
+	Notes            *string `json:"maica_cc__Notes__c"`
+	CreatedByID      string  `json:"CreatedById"`
+	CreatedDate      string  `json:"CreatedDate"`
+	LastModifiedDate string  `json:"LastModifiedDate"`
+	AppointmentDate  *string `json:"Appointment_Date__c"`
+	Contact          *struct {
+		AccountID *string `json:"AccountId"`
+		FirstName *string `json:"FirstName"`
+		LastName  *string `json:"LastName"`
+	} `json:"maica_cc__Contact__r"`
+	CreatedBy *struct {
+		FirstName *string `json:"FirstName"`
+		LastName  *string `json:"LastName"`
+	} `json:"CreatedBy"`
+}
+
+func (s *Store) NotesAfter(ctx context.Context, after notes.Cursor, until time.Time, limit int) ([]notes.Note, error) {
+	// System timestamps have whole-second precision, so the cursor compares
+	// exactly. The Id tie-break pages through notes saved in the same second.
+	ts := after.LastModified.UTC().Format(soqlDateTime)
+	from := "LastModifiedDate >= " + ts // fresh start: no note processed at ts yet
+	if after.ID != "" {
+		from = fmt.Sprintf("(LastModifiedDate > %s OR (LastModifiedDate = %s AND Id > %s))", ts, ts, salesforce.Quote(after.ID))
+	}
+	soql := fmt.Sprintf(
+		"SELECT Id, Name, maica_cc__Notes__c, maica_cc__Contact__r.AccountId, maica_cc__Contact__r.FirstName, "+
+			"maica_cc__Contact__r.LastName, CreatedById, CreatedBy.FirstName, CreatedBy.LastName, CreatedDate, "+
+			"LastModifiedDate, Appointment_Date__c FROM %s WHERE %s AND LastModifiedDate <= %s "+
+			"ORDER BY LastModifiedDate, Id LIMIT %d",
+		notes.Object, from, until.UTC().Format(soqlDateTime), limit)
+	rows, err := salesforce.Query[noteRow](ctx, s.Client, soql)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]notes.Note, 0, len(rows))
+	for _, r := range rows {
+		n, err := s.toNote(r)
+		if err != nil {
+			return nil, fmt.Errorf("note %s: %w", r.ID, err)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+func (s *Store) toNote(r noteRow) (notes.Note, error) {
+	lm, err := time.Parse(sfDateTime, r.LastModifiedDate)
+	if err != nil {
+		return notes.Note{}, fmt.Errorf("bad LastModifiedDate")
+	}
+	n := notes.Note{ID: r.ID, Name: r.Name, AuthorID: r.CreatedByID, LastModified: lm}
+	if r.Notes != nil {
+		n.Text = notes.PlainText(*r.Notes)
+	}
+	if r.Contact != nil {
+		n.ClientID = deref(r.Contact.AccountID)
+		n.ClientFirstName, n.ClientLastName = deref(r.Contact.FirstName), deref(r.Contact.LastName)
+	}
+	if r.CreatedBy != nil {
+		n.AuthorFirstName, n.AuthorLastName = deref(r.CreatedBy.FirstName), deref(r.CreatedBy.LastName)
+	}
+	if r.AppointmentDate != nil && *r.AppointmentDate != "" {
+		n.Date = *r.AppointmentDate
+	} else if cd, err := time.Parse(sfDateTime, r.CreatedDate); err == nil {
+		n.Date = cd.In(s.TZ).Format(time.DateOnly)
+	}
+	return n, nil
+}
+
+func (s *Store) Registry(ctx context.Context) (registry.Registry, []string, error) {
+	rows, err := salesforce.Query[registry.Row](ctx, s.Client, registry.Query)
+	if err != nil {
+		return nil, nil, err
+	}
+	describes := map[string]salesforce.ObjectDescribe{}
+	var problems []string
+	for _, r := range rows {
+		obj := r.Target_Object__c
+		if _, done := describes[obj]; done || obj == "" {
+			continue
+		}
+		d, err := s.Client.Describe(ctx, obj)
+		if err != nil {
+			if pipeline.Transient(err) {
+				return nil, nil, err
+			}
+			problems = append(problems, fmt.Sprintf("describe %s: %s", obj, pipeline.SafeError(err)))
+		}
+		describes[obj] = d
+	}
+	reg, more := registry.Build(rows, describes)
+	return reg, append(problems, more...), nil
+}
+
+func (s *Store) StaffByUser(ctx context.Context, userIDs []string) (map[string]string, error) {
+	quoted := make([]string, len(userIDs))
+	for i, id := range userIDs {
+		quoted[i] = salesforce.Quote(id)
+	}
+	soql := "SELECT Id, User__c FROM Staff__c WHERE Inactive__c = false AND User__c IN (" + strings.Join(quoted, ", ") + ")"
+	rows, err := salesforce.Query[struct {
+		ID     string `json:"Id"`
+		UserID string `json:"User__c"`
+	}](ctx, s.Client, soql)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	ambiguous := map[string]bool{}
+	for _, r := range rows {
+		if _, dup := out[r.UserID]; dup || ambiguous[r.UserID] {
+			ambiguous[r.UserID] = true
+			delete(out, r.UserID)
+			continue
+		}
+		out[r.UserID] = r.ID
+	}
+	return out, nil
+}
+
+// contextLimit caps each kind of context record, newest first.
+const contextLimit = 50
+
+// ClientContext returns the client's current risks and the goals not yet
+// achieved. Summaries hold the fields a suggester needs to recognise a
+// record (Risk__c has no title: its categories and status describe it).
+func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.ContextRecord, error) {
+	client := salesforce.Quote(clientID)
+	risks, err := salesforce.Query[struct {
+		ID       string  `json:"Id"`
+		Category *string `json:"Category__c"`
+		Status   *string `json:"Risk_Status__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Category__c, Risk_Status__c FROM Risk__c "+
+		"WHERE Client_Name__c = %s AND Risk_Status__c = 'Current' ORDER BY CreatedDate DESC LIMIT %d", client, contextLimit))
+	if err != nil {
+		return nil, fmt.Errorf("risks: %w", err)
+	}
+	goals, err := salesforce.Query[struct {
+		ID     string  `json:"Id"`
+		Goal   *string `json:"Goal__c"`
+		Status *string `json:"Status__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Goal__c, Status__c FROM Goals__c "+
+		"WHERE Client_Name__c = %s AND Status__c != 'Achieved' ORDER BY CreatedDate DESC LIMIT %d", client, contextLimit))
+	if err != nil {
+		return nil, fmt.Errorf("goals: %w", err)
+	}
+	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals))
+	for _, r := range risks {
+		out = append(out, pipeline.ContextRecord{ID: r.ID, Object: "Risk__c", Summary: fmt.Sprintf("Risk: %s (status: %s)",
+			strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))})
+	}
+	for _, g := range goals {
+		out = append(out, pipeline.ContextRecord{ID: g.ID, Object: "Goals__c", Summary: fmt.Sprintf("Goal: %s (status: %s)",
+			clip(orNone(g.Goal), goalSummaryMax), orNone(g.Status))})
+	}
+	return out, nil
+}
+
+// goalSummaryMax keeps long goal text from crowding out the note.
+const goalSummaryMax = 400
+
+func orNone(s *string) string {
+	if s == nil || strings.TrimSpace(*s) == "" {
+		return "(none)"
+	}
+	return strings.Join(strings.Fields(*s), " ")
+}
+
+func clip(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max-1]) + "…"
+}
+
+type suggestionRow struct {
+	ID            string  `json:"Id"`
+	Key           string  `json:"Idempotency_Key__c"`
+	ActionType    string  `json:"Action_Type__c"`
+	TargetID      *string `json:"Target_Record_Id__c"`
+	Status        string  `json:"Status__c"`
+	SourceVersion *string `json:"Source_Version__c"`
+	Evidence      *string `json:"Evidence_Quote__c"`
+	Payload       *string `json:"Proposed_Payload__c"`
+}
+
+func (s *Store) Suggestions(ctx context.Context, sourceID string) ([]pipeline.Existing, error) {
+	soql := "SELECT Id, Idempotency_Key__c, Action_Type__c, Target_Record_Id__c, Status__c, Source_Version__c, " +
+		"Evidence_Quote__c, Proposed_Payload__c " +
+		"FROM Suggestion__c WHERE Source_Record_Id__c = " + salesforce.Quote(sourceID)
+	rows, err := salesforce.Query[suggestionRow](ctx, s.Client, soql)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]pipeline.Existing, 0, len(rows))
+	for _, r := range rows {
+		e := pipeline.Existing{ID: r.ID, Key: r.Key, ActionType: r.ActionType, Status: r.Status}
+		if r.TargetID != nil {
+			e.TargetID = *r.TargetID
+		}
+		if r.Evidence != nil {
+			e.Evidence = *r.Evidence
+		}
+		if r.Payload != nil {
+			e.Payload = *r.Payload
+		}
+		if r.SourceVersion == nil {
+			continue // not written by Octopus; never matched or superseded
+		}
+		t, err := time.Parse(sfDateTime, *r.SourceVersion)
+		if err != nil {
+			continue
+		}
+		e.SourceVersion = t
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (s *Store) Upsert(ctx context.Context, sugs []pipeline.Suggestion) error {
+	recs := make([]salesforce.Record, 0, len(sugs))
+	for _, sg := range sugs {
+		payload, err := json.Marshal(sg.Payload)
+		if err != nil {
+			return err
+		}
+		r := salesforce.NewRecord(suggestionObject)
+		r[idempotencyField] = sg.Key
+		r["Status__c"] = sg.Status
+		r["Action_Type__c"] = sg.ActionType
+		r["Client__c"] = sg.ClientID
+		r["Assigned_To__c"] = nilIfEmpty(sg.AssignedTo)
+		r["Source_Object__c"] = sg.SourceObject
+		r["Source_Record_Id__c"] = sg.SourceID
+		r["Source_Version__c"] = sg.SourceVersion.UTC().Format(writeDateTime)
+		r["Target_Record_Id__c"] = nilIfEmpty(sg.TargetID)
+		r["Proposed_Payload__c"] = string(payload)
+		r["Evidence_Quote__c"] = sg.Evidence
+		r["Rationale__c"] = sg.Rationale
+		r["Confidence__c"] = sg.Confidence
+		r["Run_Id__c"] = sg.RunID
+		r["Model__c"] = sg.Model
+		r["Prompt_Version__c"] = sg.PromptVersion
+		recs = append(recs, r)
+	}
+	res, err := s.Client.UpsertCollection(ctx, suggestionObject, idempotencyField, true, recs)
+	if err != nil {
+		return err
+	}
+	return writeError(res)
+}
+
+func (s *Store) Supersede(ctx context.Context, ids []string) error {
+	recs := make([]salesforce.Record, 0, len(ids))
+	for _, id := range ids {
+		r := salesforce.NewRecord(suggestionObject)
+		r["id"] = id
+		r["Status__c"] = pipeline.StatusSuperseded
+		recs = append(recs, r)
+	}
+	res, err := s.Client.UpdateCollection(ctx, false, recs)
+	if err != nil {
+		return err
+	}
+	return writeError(res)
+}
+
+// rolledBack is the code an all-or-none write gives the records that were
+// fine but rolled back because another one failed.
+const rolledBack = "ALL_OR_NONE_OPERATION_ROLLED_BACK"
+
+// writeError summarises per-record failures by status code (no messages).
+// It's transient only if every real failure is: the rolled-back records say
+// nothing about whether a retry will work.
+func writeError(res []salesforce.SaveResult) error {
+	we := &pipeline.WriteError{}
+	real := 0
+	transient := true
+	for _, r := range res {
+		if r.Success {
+			continue
+		}
+		we.Failed++
+		for _, e := range r.Errors {
+			if !slices.Contains(we.Codes, e.StatusCode) {
+				we.Codes = append(we.Codes, e.StatusCode)
+			}
+			if e.StatusCode == rolledBack {
+				continue
+			}
+			real++
+			if !salesforce.IsTransient(&salesforce.APIError{Status: 400, Code: e.StatusCode}) {
+				transient = false
+			}
+		}
+	}
+	if we.Failed == 0 {
+		return nil
+	}
+	we.Transient = real > 0 && transient
+	return we
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func nilIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>New clinical event</label>
+    <protected>false</protected>
+    <values>
+        <field>Confidence_Threshold__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Dismiss_Requires_Note__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Escalate_On_Dismiss__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Expiry_Days__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Field_Map__c</field>
+        <value xsi:type="xsd:string">{
+  &quot;fields&quot;: {
+    &quot;category&quot;:     { &quot;field&quot;: &quot;Category__c&quot;, &quot;required&quot;: true },
+    &quot;detail&quot;:       { &quot;field&quot;: &quot;Detail__c&quot;, &quot;required&quot;: true },
+    &quot;dateReported&quot;: { &quot;field&quot;: &quot;Date_Reported__c&quot;, &quot;required&quot;: true },
+    &quot;reportedBy&quot;:   { &quot;field&quot;: &quot;Reported_By_Internal__c&quot; }
+  },
+  &quot;clientField&quot;: &quot;Client_Name__c&quot;
+}</value>
+    </values>
+    <values>
+        <field>Mode__c</field>
+        <value xsi:type="xsd:string">Shadow</value>
+    </values>
+    <values>
+        <field>Operation__c</field>
+        <value xsi:type="xsd:string">Create</value>
+    </values>
+    <values>
+        <field>Target_Object__c</field>
+        <value xsi:type="xsd:string">Clinicial_Indicator__c</value>
+    </values>
+</CustomMetadata>

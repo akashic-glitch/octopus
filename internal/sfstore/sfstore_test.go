@@ -1,0 +1,225 @@
+package sfstore
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"octopus/internal/notes"
+	"octopus/internal/pipeline"
+	"octopus/internal/registry"
+	"octopus/internal/registry/registrytest"
+	"octopus/internal/salesforce"
+)
+
+type staticTokens struct{}
+
+func (staticTokens) AccessToken() string                     { return "t" }
+func (staticTokens) Refresh(context.Context) (string, error) { return "t", nil }
+
+func newStore(t *testing.T, h http.HandlerFunc) *Store {
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	tz, _ := time.LoadLocation("Australia/Sydney")
+	return &Store{Client: &salesforce.Client{HTTP: srv.Client(), InstanceURL: srv.URL, Version: "v64.0", Tokens: staticTokens{}}, TZ: tz}
+}
+
+func TestNotesAfter(t *testing.T) {
+	var soql []string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		soql = append(soql, r.URL.Query().Get("q"))
+		w.Write([]byte(`{"done":true,"records":[
+		  {"Id":"a01000000000001AAA","Name":"PN-1","maica_cc__Notes__c":"<p>She <i>fell</i>.</p>","CreatedById":"005000000000001AAA",
+		   "CreatedDate":"2026-11-25T14:30:00.000+0000","LastModifiedDate":"2026-11-26T01:02:03.000+0000",
+		   "Appointment_Date__c":null,"maica_cc__Contact__r":{"AccountId":"001000000000001AAA","FirstName":"Mary","LastName":"Smith"},
+		   "CreatedBy":{"FirstName":"Will","LastName":"Rose"}},
+		  {"Id":"a01000000000002AAA","Name":"PN-2","maica_cc__Notes__c":null,"CreatedById":"005000000000001AAA",
+		   "CreatedDate":"2026-11-25T14:30:00.000+0000","LastModifiedDate":"2026-11-26T01:02:04.000+0000",
+		   "Appointment_Date__c":"2026-11-20","maica_cc__Contact__r":null}]}`))
+	})
+	until := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
+
+	got, err := s.NotesAfter(context.Background(), notes.Cursor{LastModified: time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)}, until, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(soql[0], "WHERE LastModifiedDate >= 2026-11-26T01:00:00Z AND LastModifiedDate <= 2026-11-26T02:00:00Z ORDER BY LastModifiedDate, Id LIMIT 50") {
+		t.Errorf("fresh-start soql: %s", soql[0])
+	}
+	n := got[0]
+	// Created 14:30 UTC on the 25th is the 26th in Sydney.
+	if n.Text != "She fell." || n.ClientID != "001000000000001AAA" || n.Date != "2026-11-26" ||
+		!n.LastModified.Equal(time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC)) {
+		t.Errorf("note %+v", n)
+	}
+	if n.ClientFirstName != "Mary" || n.ClientLastName != "Smith" || n.AuthorFirstName != "Will" || n.AuthorLastName != "Rose" {
+		t.Errorf("names %+v", n)
+	}
+	if got[1].ClientID != "" || got[1].Text != "" || got[1].Date != "2026-11-20" {
+		t.Errorf("note 2 %+v", got[1])
+	}
+
+	_, _ = s.NotesAfter(context.Background(), notes.Cursor{LastModified: n.LastModified, ID: "a01'x"}, until, 50)
+	if !strings.Contains(soql[1], `(LastModifiedDate > 2026-11-26T01:02:03Z OR (LastModifiedDate = 2026-11-26T01:02:03Z AND Id > 'a01\'x'))`) {
+		t.Errorf("cursor soql: %s", soql[1])
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/services/data/v64.0/query":
+			if r.URL.Query().Get("q") != registry.Query {
+				t.Errorf("q = %s", r.URL.Query().Get("q"))
+			}
+			json.NewEncoder(w).Encode(map[string]any{"done": true, "records": []registry.Row{registrytest.RiskRow(registry.ModeShadow)}})
+		case "/services/data/v64.0/sobjects/Risk__c/describe":
+			json.NewEncoder(w).Encode(registrytest.RiskDescribe())
+		default:
+			t.Errorf("path %s", r.URL.Path)
+		}
+	})
+	reg, problems, err := s.Registry(context.Background())
+	if err != nil || len(problems) > 0 || reg["CREATE_RISK"] == nil {
+		t.Fatalf("reg %v problems %v err %v", reg, problems, err)
+	}
+}
+
+func TestUpsertAndSupersede(t *testing.T) {
+	var bodies []map[string]any
+	var paths []string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.Method+" "+r.URL.Path)
+		raw, _ := io.ReadAll(r.Body)
+		var b map[string]any
+		json.Unmarshal(raw, &b)
+		bodies = append(bodies, b)
+		if strings.HasSuffix(r.URL.Path, "/Idempotency_Key__c") {
+			w.Write([]byte(`[{"id":"a0X1","success":true,"created":true,"errors":[]}]`))
+			return
+		}
+		w.Write([]byte(`[{"success":false,"errors":[{"statusCode":"ENTITY_IS_LOCKED","message":"Mum fell"}]},
+		                 {"success":false,"errors":[{"statusCode":"UNABLE_TO_LOCK_ROW","message":"x"}]}]`))
+	})
+	sg := pipeline.Suggestion{Key: "k1", Status: "Shadow", ActionType: "CREATE_RISK", ClientID: "001", SourceObject: notes.Object,
+		SourceID: "a01", SourceVersion: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), Payload: map[string]any{"category": "Falls"},
+		Evidence: "She fell.", Rationale: "r", Confidence: 0.5, RunID: "run", Model: "rules", PromptVersion: "rules-3"}
+	if err := s.Upsert(context.Background(), []pipeline.Suggestion{sg}); err != nil {
+		t.Fatal(err)
+	}
+	if paths[0] != "PATCH /services/data/v64.0/composite/sobjects/Suggestion__c/Idempotency_Key__c" {
+		t.Errorf("path %s", paths[0])
+	}
+	rec := bodies[0]["records"].([]any)[0].(map[string]any)
+	if rec["Idempotency_Key__c"] != "k1" || rec["Status__c"] != "Shadow" || rec["Source_Version__c"] != "2026-11-26T01:02:03.000Z" ||
+		rec["Proposed_Payload__c"] != `{"category":"Falls"}` || rec["Target_Record_Id__c"] != nil ||
+		rec["attributes"].(map[string]any)["type"] != "Suggestion__c" || bodies[0]["allOrNone"] != true {
+		t.Errorf("record %v", rec)
+	}
+
+	err := s.Supersede(context.Background(), []string{"a0X1", "a0X2"})
+	we, ok := err.(*pipeline.WriteError)
+	if !ok || we.Failed != 2 || we.Transient || strings.Contains(err.Error(), "Mum") {
+		t.Fatalf("err = %v", err)
+	}
+	if rec := bodies[1]["records"].([]any)[1].(map[string]any); rec["id"] != "a0X2" || rec["Status__c"] != "Superseded" {
+		t.Errorf("supersede record %v", rec)
+	}
+}
+
+func TestWriteErrorRolledBack(t *testing.T) {
+	fail := func(code string) salesforce.SaveResult {
+		return salesforce.SaveResult{Errors: []salesforce.SaveError{{StatusCode: code}}}
+	}
+	// A locked row rolls back the rest: still worth retrying.
+	err := writeError([]salesforce.SaveResult{fail("UNABLE_TO_LOCK_ROW"), fail(rolledBack)})
+	if we, ok := err.(*pipeline.WriteError); !ok || !we.Transient || we.Failed != 2 {
+		t.Errorf("lock: %v", err)
+	}
+	// A real rejection rolls back the rest: not transient.
+	err = writeError([]salesforce.SaveResult{fail(rolledBack), fail("STRING_TOO_LONG")})
+	if we, ok := err.(*pipeline.WriteError); !ok || we.Transient {
+		t.Errorf("too long: %v", err)
+	}
+	if writeError([]salesforce.SaveResult{{Success: true}}) != nil {
+		t.Error("success should be nil")
+	}
+}
+
+func TestSuggestions(t *testing.T) {
+	var q string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query().Get("q")
+		w.Write([]byte(`{"done":true,"records":[
+		  {"Id":"a0X1","Idempotency_Key__c":"k1","Action_Type__c":"CREATE_RISK","Target_Record_Id__c":null,"Status__c":"Shadow",
+		   "Source_Version__c":"2026-11-26T01:02:03.000+0000","Evidence_Quote__c":"She fell.","Proposed_Payload__c":"{\"category\":\"Falls\"}"},
+		  {"Id":"a0X2","Idempotency_Key__c":null,"Action_Type__c":"CREATE_RISK","Target_Record_Id__c":null,"Status__c":"Pending",
+		   "Source_Version__c":null,"Evidence_Quote__c":null,"Proposed_Payload__c":null}]}`))
+	})
+	got, err := s.Suggestions(context.Background(), "a01000000000001AAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "WHERE Source_Record_Id__c = 'a01000000000001AAA'") || !strings.Contains(q, "Evidence_Quote__c") {
+		t.Errorf("soql %s", q)
+	}
+	// The record with no version wasn't written by Octopus, so it's left out.
+	if len(got) != 1 || got[0].Evidence != "She fell." || got[0].Payload != `{"category":"Falls"}` ||
+		!got[0].SourceVersion.Equal(time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC)) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestStaffByUser(t *testing.T) {
+	var q string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		q = r.URL.Query().Get("q")
+		w.Write([]byte(`{"done":true,"records":[
+		  {"Id":"a0S1","User__c":"005A"},
+		  {"Id":"a0S2","User__c":"005B"},{"Id":"a0S3","User__c":"005B"},{"Id":"a0S4","User__c":"005B"}]}`))
+	})
+	got, err := s.StaffByUser(context.Background(), []string{"005A", "005B", "005C"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q != "SELECT Id, User__c FROM Staff__c WHERE Inactive__c = false AND User__c IN ('005A', '005B', '005C')" {
+		t.Errorf("soql %s", q)
+	}
+	if len(got) != 1 || got["005A"] != "a0S1" {
+		t.Errorf("staff %v: users with several Staff records are left out", got)
+	}
+}
+
+func TestClientContext(t *testing.T) {
+	var soql []string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		soql = append(soql, q)
+		if strings.Contains(q, "FROM Risk__c") {
+			w.Write([]byte(`{"done":true,"records":[{"Id":"a0R1","Category__c":"Falls;Mobility","Risk_Status__c":"Current"}]}`))
+			return
+		}
+		w.Write([]byte(`{"done":true,"records":[{"Id":"a0G1","Goal__c":"Mary to walk\nto the shops.","Status__c":null},
+		  {"Id":"a0G2","Goal__c":"` + strings.Repeat("x", 500) + `","Status__c":"Refocused"}]}`))
+	})
+	got, err := s.ClientContext(context.Background(), "001000000000001AAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(soql[0], "WHERE Client_Name__c = '001000000000001AAA' AND Risk_Status__c = 'Current'") ||
+		!strings.Contains(soql[1], "FROM Goals__c WHERE Client_Name__c = '001000000000001AAA' AND Status__c != 'Achieved'") {
+		t.Errorf("soql %q", soql)
+	}
+	want := []pipeline.ContextRecord{
+		{ID: "a0R1", Object: "Risk__c", Summary: "Risk: Falls, Mobility (status: Current)"},
+		{ID: "a0G1", Object: "Goals__c", Summary: "Goal: Mary to walk to the shops. (status: (none))"},
+	}
+	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) > 450 {
+		t.Errorf("got %+v", got)
+	}
+}

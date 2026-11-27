@@ -1,0 +1,111 @@
+package model
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"octopus/internal/registry"
+	"octopus/internal/suggest"
+)
+
+// ErrBadOutput is returned when the model's output isn't the JSON the schema
+// asked for. It's not transient (a retry counts against the note), and it
+// says nothing about the output itself, which is health information.
+var ErrBadOutput = errors.New("model output doesn't match the schema")
+
+// Suggester asks a model for proposals. It implements suggest.Suggester.
+type Suggester struct {
+	Client    Client
+	Timeout   time.Duration // per call; default 90s
+	MaxTokens int           // default 4096
+}
+
+var _ suggest.Suggester = (*Suggester)(nil)
+
+func (s *Suggester) Model() string         { return s.Client.Model() }
+func (s *Suggester) PromptVersion() string { return PromptVersion }
+
+// Suggest builds the request from the registry and the pseudonymised input,
+// calls the model, and turns its output into proposals. Proposals are not
+// checked here (the pipeline does that), except that multi-select arrays are
+// joined into Salesforce's "a;b" form.
+func (s *Suggester) Suggest(ctx context.Context, in suggest.Input) ([]suggest.Proposal, error) {
+	types := offered(in.Types, in.Context)
+	if len(types) == 0 {
+		return nil, nil
+	}
+	timeout, maxTokens := s.Timeout, s.MaxTokens
+	if timeout == 0 {
+		timeout = 90 * time.Second
+	}
+	if maxTokens == 0 {
+		maxTokens = 4096
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := s.Client.Complete(ctx, Request{
+		System:    SystemPrompt(types),
+		User:      UserMessage(in),
+		Schema:    Schema(types),
+		MaxTokens: maxTokens,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parse(resp.Output, in.Types)
+}
+
+type output struct {
+	Suggestions []struct {
+		ActionType string         `json:"actionType"`
+		Target     string         `json:"target"`
+		Evidence   string         `json:"evidence"`
+		Rationale  string         `json:"rationale"`
+		Confidence float64        `json:"confidence"`
+		Payload    map[string]any `json:"payload"`
+	} `json:"suggestions"`
+}
+
+func parse(raw []byte, types registry.Registry) ([]suggest.Proposal, error) {
+	var out output
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, ErrBadOutput // json's message can quote the output
+	}
+	props := make([]suggest.Proposal, 0, len(out.Suggestions))
+	for _, o := range out.Suggestions {
+		payload := make(map[string]any, len(o.Payload))
+		for k, v := range o.Payload {
+			payload[k] = joinMulti(types[o.ActionType], k, v)
+		}
+		props = append(props, suggest.Proposal{
+			ActionType: o.ActionType,
+			TargetID:   o.Target,
+			Payload:    payload,
+			Evidence:   o.Evidence,
+			Rationale:  o.Rationale,
+			Confidence: o.Confidence,
+		})
+	}
+	return props, nil
+}
+
+// joinMulti turns a multi-select array into "a;b". Anything else is left
+// as it is for validation to judge.
+func joinMulti(t *registry.ActionType, key string, v any) any {
+	arr, ok := v.([]any)
+	if !ok || t == nil || t.Specs[key].Type != "multipicklist" {
+		return v
+	}
+	parts := make([]string, 0, len(arr))
+	for _, x := range arr {
+		s, ok := x.(string)
+		if !ok {
+			return v
+		}
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, ";")
+}

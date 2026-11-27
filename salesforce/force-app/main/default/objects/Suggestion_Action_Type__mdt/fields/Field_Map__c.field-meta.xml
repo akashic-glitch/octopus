@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Field_Map__c</fullName>
+    <description>JSON of payload keys -&gt; target fields, with required flags and allowed picklist values</description>
+    <fieldManageability>SubscriberControlled</fieldManageability>
+    <label>Field Map</label>
+    <length>32768</length>
+    <type>LongTextArea</type>
+    <visibleLines>3</visibleLines>
+</CustomField>

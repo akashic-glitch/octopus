@@ -1,0 +1,119 @@
+// Command octopus polls Salesforce for new session notes and proposes the
+// follow-up records they imply, as Suggestion__c records.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	_ "time/tzdata" // the runtime image has no zoneinfo
+
+	"octopus/internal/checkpoint"
+	"octopus/internal/config"
+	"octopus/internal/pipeline"
+	"octopus/internal/salesforce"
+	"octopus/internal/sfstore"
+	"octopus/internal/suggest"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("octopus stopped", "error", err.Error())
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := config.Load(os.Getenv, time.Now())
+	if err != nil {
+		return err
+	}
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
+		return errors.New("LOG_LEVEL: want debug, info, warn or error")
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(log)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	hc := &http.Client{Timeout: 60 * time.Second}
+	tokens := &salesforce.ClientCredentials{
+		LoginURL: cfg.SFLoginURL, ClientID: cfg.SFClientID, ClientSecret: cfg.SFClientSecret, HTTP: hc,
+	}
+	// Fail fast on bad credentials, and learn the instance URL.
+	if _, err := tokens.Refresh(ctx); err != nil {
+		return errors.New("salesforce sign-in failed: " + pipeline.SafeError(err))
+	}
+	client := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
+	store := &sfstore.Store{Client: client, TZ: cfg.OrgTimeZone}
+
+	poller := &pipeline.Poller{
+		Store: store,
+		Processor: &pipeline.Processor{
+			Store:     store,
+			Suggester: suggest.DefaultRules(),
+			AllowLive: cfg.AllowLive,
+			Log:       log,
+		},
+		Checkpoints: checkpoint.File{Path: cfg.CheckpointPath},
+		Interval:    cfg.PollInterval,
+		Settle:      cfg.SettleDelay,
+		StartFrom:   cfg.StartFrom,
+		BatchSize:   cfg.BatchSize,
+		MaxAttempts: cfg.MaxAttempts,
+		Log:         log,
+	}
+
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           healthHandler(poller, cfg.PollInterval, time.Now()),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Error("health server failed", "error", err.Error())
+			stop()
+		}
+	}()
+
+	log.Info("octopus started", "poll_interval", cfg.PollInterval.String(), "allow_live", cfg.AllowLive,
+		"suggester", poller.Processor.Suggester.Model())
+	err = poller.Run(ctx)
+
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdown)
+	if errors.Is(err, context.Canceled) {
+		log.Info("octopus stopping")
+		return nil
+	}
+	return err
+}
+
+// healthHandler serves /healthz: 200 while polls are succeeding (or during
+// start-up), 503 once none has succeeded for three intervals.
+func healthHandler(p *pipeline.Poller, interval time.Duration, started time.Time) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		h := p.Health()
+		stale := 3*interval + 30*time.Second
+		healthy := time.Since(h.LastSuccess) < stale || (h.LastSuccess.IsZero() && time.Since(started) < stale)
+		w.Header().Set("Content-Type", "application/json")
+		if !healthy {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		_ = json.NewEncoder(w).Encode(struct {
+			OK bool `json:"ok"`
+			pipeline.Health
+		}{healthy, h})
+	})
+	return mux
+}
