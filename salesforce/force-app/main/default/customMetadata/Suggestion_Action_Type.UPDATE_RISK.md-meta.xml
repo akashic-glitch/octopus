@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>Update Risk</label>
+    <protected>false</protected>
+    <values>
+        <field>Confidence_Threshold__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Dismiss_Requires_Note__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Escalate_On_Dismiss__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Expiry_Days__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Field_Map__c</field>
+        <value xsi:type="xsd:string">{
+  &quot;fields&quot;: {
+    &quot;details&quot;:          { &quot;field&quot;: &quot;Risk_Details__c&quot; },
+    &quot;category&quot;:         { &quot;field&quot;: &quot;Category__c&quot; },
+    &quot;whoIsAtRisk&quot;:      { &quot;field&quot;: &quot;Who_Is_At_Risk__c&quot; },
+    &quot;impactedActivity&quot;: { &quot;field&quot;: &quot;Impacted_Activity__c&quot; },
+    &quot;controlMeasures&quot;:  { &quot;field&quot;: &quot;Risk_Control_Measures__c&quot; },
+    &quot;impact&quot;:           { &quot;field&quot;: &quot;Risk_Impact__c&quot; },
+    &quot;probability&quot;:      { &quot;field&quot;: &quot;Risk_Probability__c&quot; },
+    &quot;reviewDate&quot;:       { &quot;field&quot;: &quot;Review_Date__c&quot; }
+  }
+}</value>
+    </values>
+    <values>
+        <field>Mode__c</field>
+        <value xsi:type="xsd:string">Shadow</value>
+    </values>
+    <values>
+        <field>Operation__c</field>
+        <value xsi:type="xsd:string">Update</value>
+    </values>
+    <values>
+        <field>Target_Object__c</field>
+        <value xsi:type="xsd:string">Risk__c</value>
+    </values>
+</CustomMetadata>

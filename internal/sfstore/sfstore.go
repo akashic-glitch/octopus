@@ -156,20 +156,31 @@ func (s *Store) StaffByUser(ctx context.Context, userIDs []string) (map[string]s
 	return out, nil
 }
 
-// contextLimit caps each kind of context record, newest first.
-const contextLimit = 50
-
 // ClientContext returns the client's current risks and the goals not yet
-// achieved. Summaries hold the fields a suggester needs to recognise a
-// record (Risk__c has no title: its categories and status describe it).
+// achieved, with their content, so a suggester can recognise a record and
+// propose an update that keeps what's already there. Summaries are
+// pseudonymised before a model sees them, and there's no limit on their
+// length (the privacy officer's concern is names, not volume; see CLAUDE.md).
+//
+// A risk's fields are labelled with the payload keys of the Risk__c field
+// maps (CREATE_RISK, UPDATE_RISK), so the model can tell which key holds
+// which text.
 func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.ContextRecord, error) {
 	client := salesforce.Quote(clientID)
 	risks, err := salesforce.Query[struct {
-		ID       string  `json:"Id"`
-		Category *string `json:"Category__c"`
-		Status   *string `json:"Risk_Status__c"`
-	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Category__c, Risk_Status__c FROM Risk__c "+
-		"WHERE Client_Name__c = %s AND Risk_Status__c = 'Current' ORDER BY CreatedDate DESC LIMIT %d", client, contextLimit))
+		ID               string  `json:"Id"`
+		Category         *string `json:"Category__c"`
+		Status           *string `json:"Risk_Status__c"`
+		Details          *string `json:"Risk_Details__c"`
+		WhoIsAtRisk      *string `json:"Who_Is_At_Risk__c"`
+		ImpactedActivity *string `json:"Impacted_Activity__c"`
+		ControlMeasures  *string `json:"Risk_Control_Measures__c"`
+		Impact           *string `json:"Risk_Impact__c"`
+		Probability      *string `json:"Risk_Probability__c"`
+		ReviewDate       *string `json:"Review_Date__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Category__c, Risk_Status__c, Risk_Details__c, Who_Is_At_Risk__c, "+
+		"Impacted_Activity__c, Risk_Control_Measures__c, Risk_Impact__c, Risk_Probability__c, Review_Date__c FROM Risk__c "+
+		"WHERE Client_Name__c = %s AND Risk_Status__c = 'Current' ORDER BY CreatedDate DESC", client))
 	if err != nil {
 		return nil, fmt.Errorf("risks: %w", err)
 	}
@@ -178,38 +189,40 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 		Goal   *string `json:"Goal__c"`
 		Status *string `json:"Status__c"`
 	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Goal__c, Status__c FROM Goals__c "+
-		"WHERE Client_Name__c = %s AND Status__c != 'Achieved' ORDER BY CreatedDate DESC LIMIT %d", client, contextLimit))
+		"WHERE Client_Name__c = %s AND Status__c != 'Achieved' ORDER BY CreatedDate DESC", client))
 	if err != nil {
 		return nil, fmt.Errorf("goals: %w", err)
 	}
 	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals))
 	for _, r := range risks {
-		out = append(out, pipeline.ContextRecord{ID: r.ID, Object: "Risk__c", Summary: fmt.Sprintf("Risk: %s (status: %s)",
-			strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))})
+		var b strings.Builder
+		fmt.Fprintf(&b, "Risk: %s (status: %s)", strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))
+		for _, f := range []struct {
+			key string
+			val *string
+		}{
+			{"category", r.Category}, {"details", r.Details}, {"whoIsAtRisk", r.WhoIsAtRisk},
+			{"impactedActivity", r.ImpactedActivity}, {"controlMeasures", r.ControlMeasures},
+			{"impact", r.Impact}, {"probability", r.Probability}, {"reviewDate", r.ReviewDate},
+		} {
+			if v := strings.TrimSpace(deref(f.val)); v != "" {
+				fmt.Fprintf(&b, "\n%s: %s", f.key, v)
+			}
+		}
+		out = append(out, pipeline.ContextRecord{ID: r.ID, Object: "Risk__c", Summary: b.String()})
 	}
 	for _, g := range goals {
 		out = append(out, pipeline.ContextRecord{ID: g.ID, Object: "Goals__c", Summary: fmt.Sprintf("Goal: %s (status: %s)",
-			clip(orNone(g.Goal), goalSummaryMax), orNone(g.Status))})
+			orNone(g.Goal), orNone(g.Status))})
 	}
 	return out, nil
 }
-
-// goalSummaryMax keeps long goal text from crowding out the note.
-const goalSummaryMax = 400
 
 func orNone(s *string) string {
 	if s == nil || strings.TrimSpace(*s) == "" {
 		return "(none)"
 	}
 	return strings.Join(strings.Fields(*s), " ")
-}
-
-func clip(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
-		return s
-	}
-	return string(r[:max-1]) + "…"
 }
 
 type suggestionRow struct {

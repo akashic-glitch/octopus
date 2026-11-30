@@ -8,3 +8,7 @@
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+.current-value {
+    margin-top: 0.125rem;
+}

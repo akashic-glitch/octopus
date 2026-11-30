@@ -46,7 +46,12 @@
                                 <template for:each={card.visibleFields} for:item="field">
                                     <div key={field.key} class="slds-grid slds-gutters_xx-small slds-m-bottom_xx-small">
                                         <div class="slds-col slds-size_1-of-3 slds-text-color_weak">{field.label}</div>
-                                        <div class="slds-col slds-size_2-of-3 field-value">{field.displayValue}</div>
+                                        <div class="slds-col slds-size_2-of-3">
+                                            <div class="field-value">{field.displayValue}</div>
+                                            <template lwc:if={field.showCurrent}>
+                                                <div class="field-value current-value slds-text-color_weak slds-text-body_small">Currently: {field.currentDisplay}</div>
+                                            </template>
+                                        </div>
                                     </div>
                                 </template>
                             </div>
@@ -120,6 +125,9 @@
                                                 data-type={field.type}
                                                 onchange={handleFieldChange}
                                             ></lightning-input>
+                                        </template>
+                                        <template lwc:if={field.showCurrent}>
+                                            <div class="field-value current-value slds-text-color_weak slds-text-body_small">Currently: {field.currentDisplay}</div>
                                         </template>
                                     </div>
                                 </template>

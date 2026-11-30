@@ -172,8 +172,8 @@ func TestPrompts(t *testing.T) {
 	}
 
 	user := UserMessage(suggest.Input{Text: "[CLIENT] fell.", Context: []suggest.Record{
-		{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls;\nStatus: Current"}}})
-	if !strings.Contains(user, "R1 (Risk__c): Category: Falls; Status: Current\n") ||
+		{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls;\n\n  Status: Current"}}})
+	if !strings.Contains(user, "R1 (Risk__c):\n  Category: Falls;\n  Status: Current\n</records>") ||
 		!strings.HasSuffix(user, "<note>\n[CLIENT] fell.\n</note>") {
 		t.Errorf("user message:\n%s", user)
 	}
@@ -224,5 +224,42 @@ func TestSuggester(t *testing.T) {
 	c.reqs = nil
 	if got, err := s.Suggest(context.Background(), suggest.Input{Text: "x", Types: registry.Registry{}}); got != nil || err != nil || len(c.reqs) != 0 {
 		t.Error("called the model with no types")
+	}
+}
+
+// UPDATE_RISK from source: offered only when the client has a risk, needs a
+// target, requires no field, and never touches who assessed the risk or
+// when it was added.
+func TestUpdateRiskFromSource(t *testing.T) {
+	reg := registrytest.Registry(registry.ModeShadow)
+	if got := offered(reg, nil); slices.ContainsFunc(got, func(t *registry.ActionType) bool { return t.Key == "UPDATE_RISK" }) {
+		t.Error("UPDATE_RISK offered with no risks in context")
+	}
+	types := offered(reg, []suggest.Record{{Handle: "R1", Object: "Risk__c"}})
+	var upd map[string]any
+	for _, v := range Schema(types)["properties"].(map[string]any)["suggestions"].(map[string]any)["items"].(map[string]any)["anyOf"].([]any) {
+		v := v.(map[string]any)
+		if props(t, v, "actionType")["enum"].([]any)[0] == "UPDATE_RISK" {
+			upd = v
+		}
+	}
+	if upd == nil {
+		t.Fatal("UPDATE_RISK not offered with a risk in context")
+	}
+	if !slices.Contains(upd["required"].([]string), "target") {
+		t.Error("update doesn't require a target")
+	}
+	payload := props(t, upd, "payload")
+	if req := payload["required"].([]string); len(req) != 0 {
+		t.Errorf("update requires %v", req)
+	}
+	fields := payload["properties"].(map[string]any)
+	for _, never := range []string{"dateAdded", "assessedBy", "sensitive"} {
+		if _, ok := fields[never]; ok {
+			t.Errorf("update can change %s", never)
+		}
+	}
+	if _, ok := fields["controlMeasures"]; !ok {
+		t.Error("update can't change control measures")
 	}
 }

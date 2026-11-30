@@ -201,7 +201,9 @@ func TestClientContext(t *testing.T) {
 		q := r.URL.Query().Get("q")
 		soql = append(soql, q)
 		if strings.Contains(q, "FROM Risk__c") {
-			w.Write([]byte(`{"done":true,"records":[{"Id":"a0R1","Category__c":"Falls;Mobility","Risk_Status__c":"Current"}]}`))
+			w.Write([]byte(`{"done":true,"records":[{"Id":"a0R1","Category__c":"Falls;Mobility","Risk_Status__c":"Current",
+			  "Risk_Details__c":"Unsteady standing up.","Risk_Control_Measures__c":"Walker indoors.\nRaised cushion.",
+			  "Who_Is_At_Risk__c":" ","Review_Date__c":"2027-01-31"}]}`))
 			return
 		}
 		w.Write([]byte(`{"done":true,"records":[{"Id":"a0G1","Goal__c":"Mary to walk\nto the shops.","Status__c":null},
@@ -215,11 +217,16 @@ func TestClientContext(t *testing.T) {
 		!strings.Contains(soql[1], "FROM Goals__c WHERE Client_Name__c = '001000000000001AAA' AND Status__c != 'Achieved'") {
 		t.Errorf("soql %q", soql)
 	}
+	if !strings.Contains(soql[0], "Risk_Details__c") || strings.Contains(soql[0], "LIMIT") {
+		t.Errorf("risk soql %q", soql[0])
+	}
 	want := []pipeline.ContextRecord{
-		{ID: "a0R1", Object: "Risk__c", Summary: "Risk: Falls, Mobility (status: Current)"},
+		{ID: "a0R1", Object: "Risk__c", Summary: "Risk: Falls, Mobility (status: Current)\ncategory: Falls;Mobility\n" +
+			"details: Unsteady standing up.\ncontrolMeasures: Walker indoors.\nRaised cushion.\nreviewDate: 2027-01-31"},
 		{ID: "a0G1", Object: "Goals__c", Summary: "Goal: Mary to walk to the shops. (status: (none))"},
 	}
-	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) > 450 {
+	// Content isn't clipped: blank fields are left out, the rest is whole.
+	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) < 500 {
 		t.Errorf("got %+v", got)
 	}
 }

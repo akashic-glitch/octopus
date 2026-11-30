@@ -723,7 +723,7 @@ func TestProcessWithModel(t *testing.T) {
 			t.Errorf("model saw %q", leak)
 		}
 	}
-	if !strings.Contains(req.User, "R1 (Risk__c): Risk: Falls (status: Current)") || !strings.Contains(req.System, "UPDATE_RISK") {
+	if !strings.Contains(req.User, "R1 (Risk__c):\n  Risk: Falls (status: Current)") || !strings.Contains(req.System, "UPDATE_RISK") {
 		t.Errorf("request:\n%s\n%s", req.System, req.User)
 	}
 	// The update's [FAMILY_1] was never issued (Tom has no record), so it's dropped.

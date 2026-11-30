@@ -96,7 +96,8 @@ export default class SuggestionReviewPanel extends NavigationMixin(LightningElem
             const st = this.uiState[s.id] || {};
             const mode = st.mode || 'view';
             const edits = st.edits || {};
-            const fields = s.fields.map((f) => this.decorateField(f, edits));
+            const isUpdate = s.operation === 'Update';
+            const fields = s.fields.map((f) => this.decorateField(f, edits, isUpdate));
             const message = st.message || s.error;
             return {
                 ...s,
@@ -122,13 +123,17 @@ export default class SuggestionReviewPanel extends NavigationMixin(LightningElem
         });
     }
 
-    decorateField(field, edits) {
+    // For an update, each field also shows the target record's value now,
+    // so the reviewer can see what the proposed value replaces.
+    decorateField(field, edits, isUpdate) {
         const value = Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : field.value;
         return {
             ...field,
             value,
             hasValue: hasValue(value),
             displayValue: displayOf(field, value),
+            showCurrent: isUpdate && field.type !== 'reference',
+            currentDisplay: displayOf(field, field.currentValue) || '(blank)',
             isTextarea: field.type === 'textarea',
             isPicklist: field.type === 'picklist',
             isMultipicklist: field.type === 'multipicklist',

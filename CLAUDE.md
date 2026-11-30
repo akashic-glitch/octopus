@@ -19,7 +19,7 @@ Organisation: aged-care provider on Salesforce Enterprise Edition (core platform
 ```
 Practitioner (mobile app / desktop) → session note saved in Salesforce
 Octopus (Fly.io, Sydney, own Fly app) polls for new/changed notes
-  → reads note + minimal client context (existing Risks/Goals: titles/statuses only)
+  → reads note + client context (current Risks with their content, open Goals)
   → pseudonymises (swap client, family, staff names for tokens; strip IDs)
   → model: which registry action types apply + draft payloads + evidence quote each
   → re-insert names, validate against registry + picklists, check evidence verbatim
@@ -98,7 +98,9 @@ Language: **Go**, to match the mobile app's server (one language for the team to
 1. **Auth:** new External Client App (not a Connected App: those can't be created since Spring '26) with OAuth client-credentials flow, run-as a dedicated integration user. Permission set: read session notes, Accounts, Risk__c/Goal titles+statuses, Staff__c, registry; create/edit Suggestion__c only.
 2. **Polling** every 1–2 min: notes with LastModifiedDate > last checkpoint (persist the checkpoint). Later: Flow → platform event → Pub/Sub API.
 3. **Per note:** load registry (Live/Shadow types), client context, picklist values; pseudonymise; call model with structured (JSON schema) output; de-pseudonymise; validate; drop low-confidence; upsert suggestions (all or none per note version; a version that already has suggestions isn't sent to the model again); mark open suggestions from earlier versions as Superseded **only when this version proposes the same suggestion again** (same type, target and evidence). Never supersede on type alone: that would hide a suggestion. Duplicates are acceptable; hidden suggestions are not.
-4. **Start with a rules-based dummy suggester** behind an interface, so the pipeline works end to end before any model or real notes are involved. Then swap in the model, in Shadow mode, for `CREATE_RISK` and `CLINICAL_EVENT`.
+4. **Start with a rules-based dummy suggester** behind an interface, so the pipeline works end to end before any model or real notes are involved. Then swap in the model, in Shadow mode, for `CREATE_RISK`, `UPDATE_RISK` and `CLINICAL_EVENT`.
+
+**Client context (decision 2026-11-30, project lead):** Octopus sends the client's current risks in full (category, details, who is at risk, impacted activity, control measures, impact, probability, review date) and open goals, pseudonymised like the note, with no limit on amount. A model can't propose a useful update without the record's content. Risk fields are labelled with the field-map payload keys. An update replaces each field it includes, so the prompt asks for the whole new text of a field, keeping what's already there. The review panel shows each field's current value under the proposed one for Update suggestions.
 5. **Ops:** structured logs with ids and counts only; retries with idempotent upserts; a health endpoint; secrets in Fly secrets.
 
 ### Session note object
@@ -124,7 +126,7 @@ re-assessments, call logs, case conferences and perhaps slack messages.
 - `Risk_Status__c` has values 'Current' and 'Previous', is required, and has no default (the registry default supplies 'Current').
 
 ## Target objects
-- **Risk__c**: `Client_Name__c` → Account. No title field (Name is an auto number); describe a risk by `Category__c` (multi-select) + `Risk_Status__c`. Assessor: `Assessed_By__c` → Staff__c.
+- **Risk__c**: `Client_Name__c` → Account. No title field (Name is an auto number); describe a risk by `Category__c` (multi-select) + `Risk_Status__c`. Assessor: `Assessed_By__c` → Staff__c. Target of `CREATE_RISK` and `UPDATE_RISK`. `UPDATE_RISK` can't change `Risk_Status__c`, `Sensitive_Risk__c`, `Date_Added__c` or `Assessed_By__c`: an update never closes a risk, changes who can see it, or rewrites who assessed it.
 - **Goals__c** (label Goal): `Client_Name__c` → Account, goal text `Goal__c`, `Status__c` (Achieved / Working Towards / Refocused), `Added_By__c` → Staff__c.
 - **Clinicial_Indicator__c** (label Clinical Event; the API name really is misspelt): `Client_Name__c` → Account, `Category__c` (includes 'Fall'), `Date_Reported__c`, `Reported_By_Internal__c` → Staff__c, `Detail__c`. Target of `CLINICAL_EVENT`.
 - **Staff__c**: `User__c` → User links a staff record to a Salesforce login.

@@ -70,6 +70,45 @@ private class SuggestionPanelControllerTest {
     }
 
     @IsTest
+    static void panelShowsCurrentValuesForUpdates() {
+        useTestRegistry();
+        SuggestionService.registryOverride.get(TYPE_KEY).Operation__c = 'Update';
+        Id clientId = makeClient();
+        Task existing = new Task(Subject = 'Call GP', ActivityDate = Date.newInstance(2026, 12, 1));
+        insert existing;
+        Suggestion__c s = makeSuggestion(clientId, '{"subject":"Call GP about the fall"}');
+        s.Target_Record_Id__c = existing.Id;
+        update s;
+
+        SuggestionPanelController.SuggestionView v = SuggestionPanelController.getPanelData(clientId).suggestions[0];
+
+        Assert.areEqual('Update', v.operation);
+        Assert.isNull(v.error, orEmpty(v.error));
+        Assert.areEqual('Call GP about the fall', v.fields[0].value);
+        Assert.areEqual('Call GP', v.fields[0].currentValue);
+        Assert.isNull(v.fields[1].value, 'nothing proposed for the due date');
+        Assert.areEqual('2026-12-01', v.fields[1].currentValue);
+    }
+
+    @IsTest
+    static void panelFlagsMissingUpdateTarget() {
+        useTestRegistry();
+        SuggestionService.registryOverride.get(TYPE_KEY).Operation__c = 'Update';
+        Id clientId = makeClient();
+        Task gone = new Task(Subject = 'Call GP');
+        insert gone;
+        Suggestion__c s = makeSuggestion(clientId, '{"subject":"Call GP about the fall"}');
+        s.Target_Record_Id__c = gone.Id;
+        update s;
+        delete gone;
+
+        SuggestionPanelController.SuggestionView v = SuggestionPanelController.getPanelData(clientId).suggestions[0];
+
+        Assert.isTrue(orEmpty(v.error).contains('not found'), orEmpty(v.error));
+        Assert.isNull(v.fields[0].currentValue);
+    }
+
+    @IsTest
     static void panelHidesNonLiveTypes() {
         useTestRegistry();
         SuggestionService.registryOverride.get(TYPE_KEY).Mode__c = 'Shadow';

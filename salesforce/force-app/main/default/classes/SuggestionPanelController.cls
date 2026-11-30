@@ -21,6 +21,9 @@ public with sharing class SuggestionPanelController {
         // text, textarea, date, datetime, number, checkbox, picklist, multipicklist, reference
         @AuraEnabled public String type;
         @AuraEnabled public String value;
+        // For Update suggestions: the target record's value now, so the
+        // reviewer can see what the proposed value replaces.
+        @AuraEnabled public String currentValue;
         @AuraEnabled public Boolean required;
         @AuraEnabled public Integer maxLength;
         @AuraEnabled public List<Option> options;
@@ -57,7 +60,8 @@ public with sharing class SuggestionPanelController {
     public static PanelData getPanelData(Id clientId) {
         List<Suggestion__c> rows = [
             SELECT Id, Name, Action_Type__c, Rationale__c, Evidence_Quote__c, Confidence__c,
-                   Assigned_To__c, Assigned_To__r.Name, Proposed_Payload__c, Error__c, CreatedDate
+                   Assigned_To__c, Assigned_To__r.Name, Proposed_Payload__c, Error__c, CreatedDate,
+                   Target_Record_Id__c
             FROM Suggestion__c
             WHERE Client__c = :clientId AND Status__c = :SuggestionService.STATUS_PENDING
             ORDER BY CreatedDate DESC
@@ -70,6 +74,7 @@ public with sharing class SuggestionPanelController {
         }
         Map<String, Suggestion_Action_Type__mdt> types = SuggestionService.actionTypes(keys);
         Boolean reviewAny = FeatureManagement.checkPermission(SuggestionService.REVIEW_ANY_PERMISSION);
+        Map<Id, SObject> targets = currentTargets(rows, types);
 
         PanelData data = new PanelData();
         data.suggestions = new List<SuggestionView>();
@@ -91,8 +96,15 @@ public with sharing class SuggestionPanelController {
             v.dismissRequiresNote = t.Dismiss_Requires_Note__c == true;
             v.createdDate = s.CreatedDate;
             v.error = s.Error__c;
+            SObject target = null;
+            if (t.Operation__c == 'Update') {
+                target = String.isBlank(s.Target_Record_Id__c) ? null : targets.get(Id.valueOf(s.Target_Record_Id__c));
+                if (target == null && String.isBlank(v.error)) {
+                    v.error = 'The record this would update was not found, or you do not have access to it.';
+                }
+            }
             try {
-                v.fields = describeFields(t, s.Proposed_Payload__c);
+                v.fields = describeFields(t, s.Proposed_Payload__c, target);
             } catch (Exception e) {
                 v.fields = new List<FieldInput>();
                 v.error = 'This suggestion could not be displayed: ' + e.getMessage();
@@ -131,8 +143,65 @@ public with sharing class SuggestionPanelController {
         return res;
     }
 
-    /** Describes each field in the registry's field map, in map order, with the proposed value. */
-    private static List<FieldInput> describeFields(Suggestion_Action_Type__mdt t, String payloadJson) {
+    /**
+     * Loads the current values of the records that Update suggestions would
+     * change: the fields in each type's field map, with the reviewer's own
+     * sharing (this class is with sharing) and field access (fields they
+     * can't read are stripped and shown as blank).
+     */
+    private static Map<Id, SObject> currentTargets(List<Suggestion__c> rows, Map<String, Suggestion_Action_Type__mdt> types) {
+        Map<String, Set<Id>> idsByObject = new Map<String, Set<Id>>();
+        Map<String, Set<String>> fieldsByObject = new Map<String, Set<String>>();
+        for (Suggestion__c s : rows) {
+            Suggestion_Action_Type__mdt t = types.get(s.Action_Type__c);
+            if (t == null || t.Operation__c != 'Update' || String.isBlank(s.Target_Record_Id__c)) {
+                continue;
+            }
+            Schema.SObjectType objectType = Schema.getGlobalDescribe().get(t.Target_Object__c);
+            if (objectType == null || String.isBlank(t.Field_Map__c)) {
+                continue;
+            }
+            String objectName = objectType.getDescribe().getName();
+            Map<String, Schema.SObjectField> fields = objectType.getDescribe().fields.getMap();
+            Map<String, Object> config = (Map<String, Object>) JSON.deserializeUntyped(t.Field_Map__c);
+            Map<String, Object> fieldConfig = (Map<String, Object>) config.get('fields');
+            if (fieldConfig == null) {
+                continue;
+            }
+            if (!idsByObject.containsKey(objectName)) {
+                idsByObject.put(objectName, new Set<Id>());
+                fieldsByObject.put(objectName, new Set<String>());
+            }
+            idsByObject.get(objectName).add(Id.valueOf(s.Target_Record_Id__c));
+            for (String key : fieldConfig.keySet()) {
+                Schema.SObjectField field = fields.get((String) ((Map<String, Object>) fieldConfig.get(key)).get('field'));
+                if (field != null) {
+                    // The describe's own name, never the registry's text, goes into the query.
+                    fieldsByObject.get(objectName).add(field.getDescribe().getName());
+                }
+            }
+        }
+
+        Map<Id, SObject> result = new Map<Id, SObject>();
+        for (String objectName : idsByObject.keySet()) {
+            Set<Id> ids = idsByObject.get(objectName);
+            List<String> fieldNames = new List<String>(fieldsByObject.get(objectName));
+            fieldNames.add('Id');
+            List<SObject> records = Database.query(
+                'SELECT ' + String.join(fieldNames, ', ') + ' FROM ' + objectName + ' WHERE Id IN :ids'
+            );
+            for (SObject r : Security.stripInaccessible(AccessType.READABLE, records).getRecords()) {
+                result.put(r.Id, r);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Describes each field in the registry's field map, in map order, with the
+     * proposed value and, for an update, the target record's current value.
+     */
+    private static List<FieldInput> describeFields(Suggestion_Action_Type__mdt t, String payloadJson, SObject target) {
         List<FieldInput> result = new List<FieldInput>();
         Schema.SObjectType objectType = Schema.getGlobalDescribe().get(t.Target_Object__c);
         if (objectType == null || String.isBlank(t.Field_Map__c)) {
@@ -161,6 +230,9 @@ public with sharing class SuggestionPanelController {
             f.required = cfg.get('required') == true;
             Object raw = payload.get(key);
             f.value = raw == null ? null : String.valueOf(raw);
+            if (target != null && target.getPopulatedFieldsAsMap().containsKey(d.getName())) {
+                f.currentValue = asText(target.get(d.getName()), d.getType());
+            }
 
             switch on d.getType() {
                 when TEXTAREA {
@@ -198,6 +270,23 @@ public with sharing class SuggestionPanelController {
             result.add(f);
         }
         return result;
+    }
+
+    /**
+     * A field value as text in the same form as proposed payload values (ISO
+     * dates). Goes by the field's type: in Apex a Date is also a Datetime.
+     */
+    private static String asText(Object value, Schema.DisplayType type) {
+        if (value == null) {
+            return null;
+        }
+        if (type == Schema.DisplayType.DATE) {
+            return String.valueOf((Date) value);
+        }
+        if (type == Schema.DisplayType.DATETIME) {
+            return ((Datetime) value).formatGmt('yyyy-MM-dd\'T\'HH:mm:ss\'Z\'');
+        }
+        return String.valueOf(value);
     }
 
     private static List<Option> options(Schema.DescribeFieldResult d) {
