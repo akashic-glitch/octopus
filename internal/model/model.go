@@ -1,7 +1,7 @@
 // Package model is the suggester that asks a language model. It's provider
 // neutral: a Client sends one request and returns JSON matching the schema.
-// No provider is wired in yet (it needs privacy officer sign-off); the
-// modeltest package has a fake for tests.
+// OpenRouter (openrouter.go) is wired in until a model hosted in Australia
+// is chosen. The modeltest package has a fake for tests.
 //
 // What the model sees is built from the registry (see Schema and
 // SystemPrompt), so it can only choose from the menu of action types and

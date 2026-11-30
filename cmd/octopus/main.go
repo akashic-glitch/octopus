@@ -16,6 +16,7 @@ import (
 
 	"octopus/internal/checkpoint"
 	"octopus/internal/config"
+	"octopus/internal/model"
 	"octopus/internal/pipeline"
 	"octopus/internal/salesforce"
 	"octopus/internal/sfstore"
@@ -55,13 +56,27 @@ func run() error {
 	client := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
 	store := &sfstore.Store{Client: client, TZ: cfg.OrgTimeZone}
 
+	var suggester suggest.Suggester = suggest.DefaultRules()
+	if cfg.Suggester == "openrouter" {
+		suggester = &model.Suggester{Client: &model.OpenRouter{
+			HTTP:      &http.Client{Timeout: 120 * time.Second}, // the suggester's own timeout is shorter
+			BaseURL:   cfg.OpenRouterBaseURL,
+			APIKey:    cfg.OpenRouterAPIKey,
+			ModelName: cfg.OpenRouterModel,
+			Providers: cfg.OpenRouterProviders,
+		}}
+	}
+
 	poller := &pipeline.Poller{
 		Store: store,
 		Processor: &pipeline.Processor{
 			Store:     store,
-			Suggester: suggest.DefaultRules(),
+			Suggester: suggester,
 			AllowLive: cfg.AllowLive,
-			Log:       log,
+			// A model needs the client's existing records to propose
+			// updates and spot repeats; the rules don't use them.
+			ClientContext: cfg.Suggester != "rules",
+			Log:           log,
 		},
 		Checkpoints: checkpoint.File{Path: cfg.CheckpointPath},
 		Interval:    cfg.PollInterval,

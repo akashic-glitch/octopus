@@ -11,8 +11,14 @@ the author's Staff__c record (`assessedBy`, `reportedBy`) itself. Every
 suggestion is written as **Shadow** unless `ALLOW_LIVE=true` *and* the type's
 Mode is Live.
 
-The model suggester (`internal/model`) is built and tested against a fake
-client, but not wired in: no provider is chosen yet (privacy officer sign-off).
+The model suggester (`internal/model`) can run through **OpenRouter**
+(`SUGGESTER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` = a pinned
+slug, optional `OPENROUTER_PROVIDERS`), until a model hosted in Australia is
+chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
+Config refuses it with `ALLOW_LIVE`. Each request
+asks for zero data retention, no data collection, `store: false`, and only
+providers that honour the JSON schema. The production provider still needs
+privacy officer sign-off.
 Notes are already pseudonymised before any suggester sees them, rules included.
 
 How a note version is handled (`pipeline.Process`):

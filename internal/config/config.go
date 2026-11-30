@@ -24,6 +24,15 @@ type Config struct {
 	OrgTimeZone    *time.Location
 	HTTPAddr       string // HTTP_ADDR, default :8080
 	LogLevel       string // LOG_LEVEL: debug, info (default), warn, error
+
+	// Suggester is SUGGESTER: "rules" (default) or "openrouter".
+	Suggester string
+	// OpenRouter settings, used only with SUGGESTER=openrouter. Never with
+	// ALLOW_LIVE: model suggestions stay Shadow.
+	OpenRouterAPIKey    string   // OPENROUTER_API_KEY (a Fly secret)
+	OpenRouterModel     string   // OPENROUTER_MODEL, a pinned slug (no ~alias)
+	OpenRouterProviders []string // OPENROUTER_PROVIDERS, comma-separated, optional
+	OpenRouterBaseURL   string   // OPENROUTER_BASE_URL, default https://openrouter.ai/api/v1
 }
 
 // Load reads the config using getenv (os.Getenv in production).
@@ -90,6 +99,32 @@ func Load(getenv func(string) string, now time.Time) (Config, error) {
 			errs = append(errs, errors.New("ALLOW_LIVE: want true or false"))
 		}
 		c.AllowLive = b
+	}
+	c.Suggester = get("SUGGESTER", "rules")
+	switch c.Suggester {
+	case "rules":
+	case "openrouter":
+		c.OpenRouterAPIKey = required("OPENROUTER_API_KEY")
+		c.OpenRouterModel = required("OPENROUTER_MODEL")
+		c.OpenRouterBaseURL = strings.TrimRight(get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"), "/")
+		for _, p := range strings.Split(get("OPENROUTER_PROVIDERS", ""), ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				c.OpenRouterProviders = append(c.OpenRouterProviders, p)
+			}
+		}
+		if strings.HasPrefix(c.OpenRouterModel, "~") || strings.Contains(c.OpenRouterModel, "latest") {
+			// An alias moves under us, and Model__c would no longer say
+			// which model made a suggestion.
+			errs = append(errs, errors.New("OPENROUTER_MODEL: pin a model, not an alias"))
+		}
+		if !strings.HasPrefix(c.OpenRouterBaseURL, "https://") {
+			errs = append(errs, errors.New("OPENROUTER_BASE_URL must be https://"))
+		}
+		if c.AllowLive {
+			errs = append(errs, errors.New("SUGGESTER=openrouter can't be used with ALLOW_LIVE"))
+		}
+	default:
+		errs = append(errs, errors.New("SUGGESTER: want rules or openrouter"))
 	}
 	tz, err := time.LoadLocation(get("ORG_TIMEZONE", "Australia/Sydney"))
 	if err != nil {

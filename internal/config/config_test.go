@@ -52,3 +52,37 @@ func TestOverrides(t *testing.T) {
 		t.Errorf("config %+v", c)
 	}
 }
+
+func TestOpenRouter(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{
+			"SF_LOGIN_URL": "https://example--dev.sandbox.my.salesforce.com", "SF_CLIENT_ID": "id", "SF_CLIENT_SECRET": "secret",
+			"SUGGESTER": "openrouter", "OPENROUTER_API_KEY": "k", "OPENROUTER_MODEL": "vendor/model-1",
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	c, err := Load(env(base(map[string]string{
+		"OPENROUTER_PROVIDERS": " amazon-bedrock, google-vertex ", "SF_LOGIN_URL": "https://example.my.salesforce.com",
+	})), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Suggester != "openrouter" || c.OpenRouterBaseURL != "https://openrouter.ai/api/v1" ||
+		strings.Join(c.OpenRouterProviders, "|") != "amazon-bedrock|google-vertex" {
+		t.Errorf("config %+v", c)
+	}
+
+	for name, extra := range map[string]map[string]string{
+		"allow live": {"ALLOW_LIVE": "true"},
+		"alias":      {"OPENROUTER_MODEL": "~vendor/model-latest"},
+		"no key":     {"OPENROUTER_API_KEY": ""},
+		"unknown":    {"SUGGESTER": "magic"},
+	} {
+		if _, err := Load(env(base(extra)), time.Now()); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
