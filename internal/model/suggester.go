@@ -20,10 +20,15 @@ var ErrBadOutput = errors.New("model output doesn't match the schema")
 type Suggester struct {
 	Client    Client
 	Timeout   time.Duration // per call; default 90s
-	MaxTokens int           // default 4096
+	MaxTokens int           // default 16384 (reasoning models count their thinking in it)
 }
 
 var _ suggest.Suggester = (*Suggester)(nil)
+
+// DefaultMaxTokens caps the model's output. The answer itself is a few
+// hundred tokens, but reasoning models count their thinking towards it,
+// and 4096 ran out on a short note.
+const DefaultMaxTokens = 16384
 
 func (s *Suggester) Model() string         { return s.Client.Model() }
 func (s *Suggester) PromptVersion() string { return PromptVersion }
@@ -42,7 +47,7 @@ func (s *Suggester) Suggest(ctx context.Context, in suggest.Input) ([]suggest.Pr
 		timeout = 90 * time.Second
 	}
 	if maxTokens == 0 {
-		maxTokens = 4096
+		maxTokens = DefaultMaxTokens
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

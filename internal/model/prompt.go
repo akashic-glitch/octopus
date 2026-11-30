@@ -11,7 +11,7 @@ import (
 // PromptVersion is recorded on every suggestion (Prompt_Version__c). Change
 // it whenever the wording below or the shape of Schema changes, so Shadow
 // results from different prompts can be told apart.
-const PromptVersion = "model-1"
+const PromptVersion = "model-2"
 
 const instructions = `You read a session note written by a practitioner at an aged-care provider, and suggest follow-up records from a fixed menu. A practitioner reviews every suggestion before anything is created; you never create records yourself.
 
@@ -19,7 +19,7 @@ Rules:
 - Suggest only what the note itself supports. If nothing on the menu applies, return an empty list. Don't suggest something only to be safe.
 - One suggestion per distinct event or risk. Two different events of the same type (say, a fall and later a hospital admission) are two suggestions.
 - evidence: copy the words from the note that support the suggestion exactly, as one continuous passage. Don't paraphrase, shorten, or join separate passages.
-- Names and identifiers in the note are replaced by tokens: [CLIENT] is the client, [STAFF_1] is the practitioner who wrote the note, [FAMILY_1], [FAMILY_2] and so on are family members, and [ID_1], [ID_2] and so on are phone numbers, emails and other identifiers. Keep tokens exactly as they are in anything you write. Don't guess at names.
+- Names and identifiers in the note are replaced by tokens: [CLIENT] is the client, [STAFF_1] is the practitioner who wrote the note, [FAMILY_1], [FAMILY_2] and so on are other people who share the client's surname (usually family, never the client), and [ID_1], [ID_2] and so on are phone numbers, emails and other identifiers. Keep tokens exactly as they are in anything you write. Don't guess at names.
 - Use only the values listed for each field, spelt exactly as listed. Leave out any field the note doesn't tell you about.
 - rationale: one short plain sentence saying why, for the practitioner.
 - confidence: from 0 to 1, how likely a practitioner is to accept the suggestion as it stands.

@@ -203,7 +203,7 @@ func TestSuggester(t *testing.T) {
 	if len(got) != 1 || got[0].Payload["category"] != "Falls;Mobility" || got[0].Confidence != 0.8 || got[0].Evidence != "[CLIENT] fell." {
 		t.Errorf("proposals %+v", got)
 	}
-	if s.Model() != "fake-model" || s.PromptVersion() != PromptVersion || c.reqs[0].MaxTokens != 4096 {
+	if s.Model() != "fake-model" || s.PromptVersion() != PromptVersion || c.reqs[0].MaxTokens != DefaultMaxTokens {
 		t.Error("model, version or defaults")
 	}
 

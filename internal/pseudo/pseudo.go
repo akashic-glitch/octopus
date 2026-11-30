@@ -1,9 +1,12 @@
 // Package pseudo swaps people's names and identifying numbers for tokens
 // before text goes to a model, and maps the model's output back.
 //
-// Names come from Salesforce (the client and the note's author), so only
-// names Octopus knows about are replaced: family, other contacts, nicknames,
-// "Mum" and misspellings get through. The privacy officer has accepted this
+// Names come from Salesforce (the client and the note's author), so mostly
+// only names Octopus knows about are replaced. The exception is someone who
+// shares the client's surname ("her daughter Susan Whitaker"): they get a
+// [FAMILY_n] token, so they aren't mistaken for the client. Other family,
+// contacts, nicknames, "Mum" and misspellings get through, as does a
+// relative's first name on its own ("Susan said..."). The privacy officer has accepted this
 // for now (see CLAUDE.md). This is a second layer of protection, not the
 // main one (that's the provider's zero retention and Australian region).
 //
@@ -56,6 +59,9 @@ func Names(first, last string) []string {
 // It holds health information: never log it.
 type Pseudonymiser struct {
 	names    []namePattern
+	surnames []surnamePattern
+	family   int               // FAMILY tokens issued so far
+	relative map[string]string // a relative's name (lower case, single spaces) -> token
 	fallback map[string]string // token -> the person's first name form
 	seen     map[string]string // token -> the first original text it replaced
 	ids      map[string]string // original identifier -> token
@@ -67,11 +73,20 @@ type namePattern struct {
 	single bool // a one-word form: must start with a capital in the text
 }
 
+// surnamePattern finds a capitalised word just before a client's surname:
+// the client under a title or middle name, or a relative.
+type surnamePattern struct {
+	token string         // the client's token
+	re    *regexp.Regexp // group 1 is the word before the surname
+	own   []string       // the client's one-word name forms, lower case
+}
+
 // New assigns tokens: [CLIENT] for the first client ([CLIENT_2] and on for
 // any more), [FAMILY_1], [STAFF_1] and so on in order. A form shared by two
 // people goes to the first of them.
 func New(people []Person) *Pseudonymiser {
-	p := &Pseudonymiser{fallback: map[string]string{}, seen: map[string]string{}, ids: map[string]string{}}
+	p := &Pseudonymiser{fallback: map[string]string{}, seen: map[string]string{}, ids: map[string]string{},
+		relative: map[string]string{}}
 	count := map[Role]int{}
 	for _, person := range people {
 		if len(person.Names) == 0 {
@@ -83,6 +98,9 @@ func New(people []Person) *Pseudonymiser {
 			token = "[CLIENT]"
 		}
 		p.fallback[token] = person.Names[0]
+		if person.Role == Client {
+			p.addSurname(token, person.Names)
+		}
 		for _, n := range person.Names {
 			words := strings.Fields(n)
 			if len(words) == 0 {
@@ -98,7 +116,113 @@ func New(people []Person) *Pseudonymiser {
 			})
 		}
 	}
+	p.family = count[Family]
 	return p
+}
+
+// addSurname watches for the client's surname: the last word of their full
+// name, when they have one and it's also one of their name forms.
+func (p *Pseudonymiser) addSurname(token string, names []string) {
+	full := strings.Fields(names[0])
+	if len(full) < 2 {
+		return
+	}
+	surname := full[len(full)-1]
+	var own []string
+	hasSurname := false
+	for _, n := range names {
+		if strings.Contains(n, " ") {
+			continue
+		}
+		if strings.EqualFold(n, surname) {
+			hasSurname = true
+		} else {
+			own = append(own, strings.ToLower(n))
+		}
+	}
+	if !hasSurname {
+		return
+	}
+	p.surnames = append(p.surnames, surnamePattern{
+		token: token,
+		re:    regexp.MustCompile(`(\p{Lu}[\p{L}'’-]*)\s+(?i:` + regexp.QuoteMeta(surname) + `)`),
+		own:   own,
+	})
+}
+
+// notFirstNames are capitalised words that can come before a surname
+// without being someone's first name: titles, and words that start a
+// sentence in a note ("Visited Whitaker at home"). "Mrs Whitaker" is the
+// client. A word missing from here gives the client a FAMILY token for that
+// mention, which keeps the name hidden but misleads the model, so add to it
+// when testing turns one up.
+var notFirstNames = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Fields(`
+		mr mrs ms miss mx dr sir dame madam mister master prof professor nurse sister father fr
+		the a an this that these those dear old young poor
+		and but or so then also later today yesterday tonight tomorrow this morning afternoon evening
+		with for to from by at about after before when while if
+		called visited saw met phoned rang rung told asked helped took gave spoke checked reminded
+		contacted emailed texted messaged supported assisted found left drove collected dropped
+		picked took showered dressed fed bathed transferred escorted accompanied
+		client participant customer resident patient`) {
+		notFirstNames[w] = true
+	}
+}
+
+// findRelatives gives a FAMILY token to each "First Surname" in text where
+// the surname is the client's and First isn't the client's own name, a
+// title, or a middle name (a word right after the client's first name).
+func (p *Pseudonymiser) findRelatives(text string) {
+	for _, sp := range p.surnames {
+		for _, m := range sp.re.FindAllStringSubmatchIndex(text, -1) {
+			if !wordBoundary(text, m[0], m[1]) {
+				continue
+			}
+			first := strings.ToLower(text[m[2]:m[3]])
+			if notFirstNames[first] || slices.Contains(sp.own, first) || slices.Contains(sp.own, wordBefore(text, m[0])) {
+				continue
+			}
+			full := strings.Join(strings.Fields(text[m[0]:m[1]]), " ")
+			key := strings.ToLower(full)
+			if _, ok := p.relative[key]; ok || p.knownFullName(full) {
+				continue
+			}
+			p.family++
+			token := fmt.Sprintf("[%s_%d]", Family, p.family)
+			p.relative[key] = token
+			p.fallback[token] = full
+			words := strings.Fields(full)
+			for i, w := range words {
+				words[i] = regexp.QuoteMeta(w)
+			}
+			p.names = append(p.names, namePattern{token: token, re: regexp.MustCompile(`(?i)` + strings.Join(words, `\s+`))})
+		}
+	}
+}
+
+// knownFullName reports whether name is already the full name of someone
+// with a token (a family member Octopus was told about, say).
+func (p *Pseudonymiser) knownFullName(name string) bool {
+	for _, n := range p.names {
+		if loc := n.re.FindStringIndex(name); !n.single && loc != nil && loc[0] == 0 && loc[1] == len(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// wordBefore returns the word just before pos (after skipping spaces),
+// lower case, or "" if there isn't one.
+func wordBefore(text string, pos int) string {
+	before := strings.TrimRightFunc(text[:pos], unicode.IsSpace)
+	if len(before) == len(text[:pos]) {
+		return "" // no space: pos isn't the start of a separate word
+	}
+	i := strings.LastIndexFunc(before, func(r rune) bool { return !isWord(r) })
+	return strings.ToLower(before[i+1:])
 }
 
 // Tokens returns the tokens given to people, for the prompt to explain.
@@ -139,6 +263,7 @@ func (p *Pseudonymiser) Apply(text string) *Doc {
 		token      string
 	}
 	var hits []hit
+	p.findRelatives(text)
 	for _, n := range p.names {
 		for _, loc := range n.re.FindAllStringIndex(text, -1) {
 			if !wordBoundary(text, loc[0], loc[1]) {

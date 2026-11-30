@@ -33,6 +33,7 @@ type Config struct {
 	OpenRouterModel     string   // OPENROUTER_MODEL, a pinned slug (no ~alias)
 	OpenRouterProviders []string // OPENROUTER_PROVIDERS, comma-separated, optional
 	OpenRouterBaseURL   string   // OPENROUTER_BASE_URL, default https://openrouter.ai/api/v1
+	ModelMaxTokens      int      // MODEL_MAX_TOKENS, default 16384: output cap per call, thinking included
 }
 
 // Load reads the config using getenv (os.Getenv in production).
@@ -106,6 +107,7 @@ func Load(getenv func(string) string, now time.Time) (Config, error) {
 	case "openrouter":
 		c.OpenRouterAPIKey = required("OPENROUTER_API_KEY")
 		c.OpenRouterModel = required("OPENROUTER_MODEL")
+		c.ModelMaxTokens = integer("MODEL_MAX_TOKENS", 16384)
 		c.OpenRouterBaseURL = strings.TrimRight(get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"), "/")
 		for _, p := range strings.Split(get("OPENROUTER_PROVIDERS", ""), ",") {
 			if p = strings.TrimSpace(p); p != "" {

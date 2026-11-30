@@ -13,7 +13,8 @@ Mode is Live.
 
 The model suggester (`internal/model`) can run through **OpenRouter**
 (`SUGGESTER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` = a pinned
-slug, optional `OPENROUTER_PROVIDERS`), until a model hosted in Australia is
+slug, optional `OPENROUTER_PROVIDERS`, and `MODEL_MAX_TOKENS`, default 16384, which
+includes any thinking), until a model hosted in Australia is
 chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
 Config refuses it with `ALLOW_LIVE`. Each request
 asks for zero data retention, no data collection, `store: false`, and only

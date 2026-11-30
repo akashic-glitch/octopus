@@ -479,8 +479,20 @@ func TestPollerRetriesThenSkips(t *testing.T) {
 		t.Errorf("health error %q", h.LastError)
 	}
 
-	// Permanent failures are retried MaxAttempts times, then skipped.
+	// Write rejections never use up attempts either: they mean Octopus or
+	// the org needs fixing, not that the note is bad.
 	store.upsertErr = &WriteError{Failed: 1, Codes: []string{"STRING_TOO_LONG"}}
+	for range 6 {
+		if err := p.Cycle(ctx); err == nil {
+			t.Fatal("want error")
+		}
+	}
+	if cp.c.ID != "" {
+		t.Fatalf("checkpoint moved on a write rejection: %+v", cp.c)
+	}
+
+	// Permanent failures are retried MaxAttempts times, then skipped.
+	store.upsertErr = errors.New("suggest: broken")
 	for range 2 {
 		if err := p.Cycle(ctx); err == nil {
 			t.Fatal("want error")
@@ -505,6 +517,7 @@ func TestTransientAndSafeError(t *testing.T) {
 		{&salesforce.APIError{Status: 503, Code: "SERVER_UNAVAILABLE"}, true, "salesforce 503 SERVER_UNAVAILABLE"},
 		{&salesforce.OAuthError{Status: 400, Code: "invalid_client"}, true, "salesforce oauth 400 invalid_client"},
 		{&WriteError{Failed: 1, Codes: []string{"UNABLE_TO_LOCK_ROW"}, Transient: true}, true, "1 record(s) rejected: UNABLE_TO_LOCK_ROW"},
+		{&WriteError{Failed: 1, Codes: []string{"STRING_TOO_LONG"}}, true, "1 record(s) rejected: STRING_TOO_LONG"},
 		{errors.New("suggest: broken"), false, "suggest: broken"},
 	} {
 		if got := Transient(tc.err); got != tc.transient {

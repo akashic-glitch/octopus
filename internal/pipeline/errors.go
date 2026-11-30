@@ -14,9 +14,12 @@ import (
 // It carries status codes only: Salesforce error messages can quote field
 // values, which may be health information.
 type WriteError struct {
-	Failed    int
-	Codes     []string
-	Transient bool // every failure was worth retrying (e.g. a locked row)
+	Failed int
+	Codes  []string
+	// Transient: every failure was worth retrying (e.g. a locked row). It
+	// says whether a retry alone may work; either way a write rejection
+	// never counts against the note (see Transient).
+	Transient bool
 }
 
 func (e *WriteError) Error() string {
@@ -31,9 +34,13 @@ func Transient(err error) bool {
 	if errors.As(err, &t) {
 		return t.Transient()
 	}
+	// Proposals are validated before they're written, so a rejection means
+	// Octopus's checks or Salesforce's metadata are out of step (a field
+	// too short, a permission missing), not that the note is bad. Skipping
+	// the note would hide its suggestions, so it's retried until fixed.
 	var we *WriteError
 	if errors.As(err, &we) {
-		return we.Transient
+		return true
 	}
 	var ae *salesforce.APIError
 	if errors.As(err, &ae) {

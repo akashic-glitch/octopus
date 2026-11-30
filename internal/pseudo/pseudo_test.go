@@ -131,3 +131,46 @@ func TestLocateAlwaysVerbatim(t *testing.T) {
 		}
 	}
 }
+
+func TestRelativesSharingSurname(t *testing.T) {
+	p := New([]Person{
+		{Role: Client, Names: Names("Joan", "Whitaker")},
+		{Role: Staff, Names: Names("David", "Alexander")},
+	})
+	for _, tc := range []struct{ in, want string }{
+		{"Joan's daughter Susan Whitaker rang to say Joan tripped. Susan thinks the step needs a rail.",
+			"[CLIENT]'s daughter [FAMILY_1] rang to say [CLIENT] tripped. Susan thinks the step needs a rail."},
+		{"SUSAN  WHITAKER rang again, then Peter Whitaker.", "[FAMILY_1] rang again, then [FAMILY_2]."},
+		{"Mrs Whitaker and Dr Whitaker.", "Mrs [CLIENT] and Dr [CLIENT]."}, // titles: the client
+		{"Joan Mary Whitaker signed.", "[CLIENT] Mary [CLIENT] signed."},   // middle name: still the client
+		{"Joan Whitaker said so.", "[CLIENT] said so."},
+		{"Visited Whitaker at home.", "Visited [CLIENT] at home."}, // lower-case word before
+		{"Jane Alexander called.", "Jane [STAFF_1] called."},       // only the client's surname
+		{"Called Susan Whitakers.", "Called Susan Whitakers."},     // not the surname
+		{"Susan Whitaker visited.", "[FAMILY_1] visited."},         // same relative, same token
+	} {
+		if got := p.Apply(tc.in).Text; got != tc.want {
+			t.Errorf("Apply(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// Evidence and payload text come back as the original names.
+	d := p.Apply("Her daughter Susan Whitaker rang.")
+	if got, ok := d.Locate("[FAMILY_1] rang."); !ok || got != "Susan Whitaker rang." {
+		t.Errorf("Locate = %q, %v", got, ok)
+	}
+	if got, err := p.Restore("Ask [FAMILY_1] about the rail for [CLIENT]."); err != nil || got != "Ask Susan Whitaker about the rail for Joan." {
+		t.Errorf("Restore = %q, %v", got, err)
+	}
+
+	// A family member Octopus already knows keeps their own token.
+	known := New([]Person{
+		{Role: Client, Names: Names("Mary", "Smith")},
+		{Role: Family, Names: Names("Tom", "Smith")},
+	})
+	for range 20 { // ties between equal-length matches would show up as flakiness
+		if got := known.Apply("Tom Smith rang, then Ann Smith.").Text; got != "[FAMILY_1] rang, then [FAMILY_2]." {
+			t.Fatalf("got %q", got)
+		}
+	}
+}

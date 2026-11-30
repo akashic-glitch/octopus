@@ -64,7 +64,7 @@ func run() error {
 			APIKey:    cfg.OpenRouterAPIKey,
 			ModelName: cfg.OpenRouterModel,
 			Providers: cfg.OpenRouterProviders,
-		}}
+		}, MaxTokens: cfg.ModelMaxTokens}
 	}
 
 	poller := &pipeline.Poller{

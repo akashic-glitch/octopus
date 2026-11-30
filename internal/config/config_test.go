@@ -70,7 +70,7 @@ func TestOpenRouter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Suggester != "openrouter" || c.OpenRouterBaseURL != "https://openrouter.ai/api/v1" ||
+	if c.Suggester != "openrouter" || c.OpenRouterBaseURL != "https://openrouter.ai/api/v1" || c.ModelMaxTokens != 16384 ||
 		strings.Join(c.OpenRouterProviders, "|") != "amazon-bedrock|google-vertex" {
 		t.Errorf("config %+v", c)
 	}
@@ -80,6 +80,7 @@ func TestOpenRouter(t *testing.T) {
 		"alias":      {"OPENROUTER_MODEL": "~vendor/model-latest"},
 		"no key":     {"OPENROUTER_API_KEY": ""},
 		"too long":   {"OPENROUTER_MODEL": "vendor/" + strings.Repeat("m", 250)},
+		"max tokens": {"MODEL_MAX_TOKENS": "lots"},
 		"unknown":    {"SUGGESTER": "magic"},
 	} {
 		if _, err := Load(env(base(extra)), time.Now()); err == nil {
