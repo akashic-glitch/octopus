@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -24,10 +25,46 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "preview" {
+		if err := runPreview(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("octopus stopped", "error", err.Error())
 		os.Exit(1)
 	}
+}
+
+// runPreview prints the model prompt for a client's note: see preview.
+func runPreview(args []string) error {
+	cfg, err := config.Load(os.Getenv, time.Now())
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	store, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	return preview(ctx, os.Stdout, store, args)
+}
+
+// connect signs in to Salesforce as the integration user. It fails fast on
+// bad credentials, and learns the instance URL.
+func connect(ctx context.Context, cfg config.Config) (*sfstore.Store, error) {
+	hc := &http.Client{Timeout: 60 * time.Second}
+	tokens := &salesforce.ClientCredentials{
+		LoginURL: cfg.SFLoginURL, ClientID: cfg.SFClientID, ClientSecret: cfg.SFClientSecret, HTTP: hc,
+	}
+	if _, err := tokens.Refresh(ctx); err != nil {
+		return nil, errors.New("salesforce sign-in failed: " + pipeline.SafeError(err))
+	}
+	client := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
+	return &sfstore.Store{Client: client, TZ: cfg.OrgTimeZone}, nil
 }
 
 func run() error {
@@ -45,16 +82,10 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	hc := &http.Client{Timeout: 60 * time.Second}
-	tokens := &salesforce.ClientCredentials{
-		LoginURL: cfg.SFLoginURL, ClientID: cfg.SFClientID, ClientSecret: cfg.SFClientSecret, HTTP: hc,
+	store, err := connect(ctx, cfg)
+	if err != nil {
+		return err
 	}
-	// Fail fast on bad credentials, and learn the instance URL.
-	if _, err := tokens.Refresh(ctx); err != nil {
-		return errors.New("salesforce sign-in failed: " + pipeline.SafeError(err))
-	}
-	client := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
-	store := &sfstore.Store{Client: client, TZ: cfg.OrgTimeZone}
 
 	var suggester suggest.Suggester = suggest.DefaultRules()
 	if cfg.Suggester == "openrouter" {

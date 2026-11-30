@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -52,6 +53,11 @@ type noteRow struct {
 	} `json:"CreatedBy"`
 }
 
+// noteFields is what every note query selects: the fields of noteRow.
+const noteFields = "Id, Name, maica_cc__Notes__c, maica_cc__Contact__r.AccountId, maica_cc__Contact__r.FirstName, " +
+	"maica_cc__Contact__r.LastName, CreatedById, CreatedBy.FirstName, CreatedBy.LastName, CreatedDate, " +
+	"LastModifiedDate, Appointment_Date__c"
+
 func (s *Store) NotesAfter(ctx context.Context, after notes.Cursor, until time.Time, limit int) ([]notes.Note, error) {
 	// System timestamps have whole-second precision, so the cursor compares
 	// exactly. The Id tie-break pages through notes saved in the same second.
@@ -60,12 +66,23 @@ func (s *Store) NotesAfter(ctx context.Context, after notes.Cursor, until time.T
 	if after.ID != "" {
 		from = fmt.Sprintf("(LastModifiedDate > %s OR (LastModifiedDate = %s AND Id > %s))", ts, ts, salesforce.Quote(after.ID))
 	}
-	soql := fmt.Sprintf(
-		"SELECT Id, Name, maica_cc__Notes__c, maica_cc__Contact__r.AccountId, maica_cc__Contact__r.FirstName, "+
-			"maica_cc__Contact__r.LastName, CreatedById, CreatedBy.FirstName, CreatedBy.LastName, CreatedDate, "+
-			"LastModifiedDate, Appointment_Date__c FROM %s WHERE %s AND LastModifiedDate <= %s "+
-			"ORDER BY LastModifiedDate, Id LIMIT %d",
-		notes.Object, from, until.UTC().Format(soqlDateTime), limit)
+	return s.queryNotes(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s AND LastModifiedDate <= %s "+
+		"ORDER BY LastModifiedDate, Id LIMIT %d", noteFields, notes.Object, from, until.UTC().Format(soqlDateTime), limit))
+}
+
+// ClientNotes returns up to limit of a client's session notes, newest
+// first, or only the note with noteID if it's given. The pipeline doesn't
+// use it: it's for the preview command.
+func (s *Store) ClientNotes(ctx context.Context, clientID, noteID string, limit int) ([]notes.Note, error) {
+	where := "maica_cc__Contact__r.AccountId = " + salesforce.Quote(clientID)
+	if noteID != "" {
+		where += " AND Id = " + salesforce.Quote(noteID)
+	}
+	return s.queryNotes(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY CreatedDate DESC, Id DESC LIMIT %d",
+		noteFields, notes.Object, where, limit))
+}
+
+func (s *Store) queryNotes(ctx context.Context, soql string) ([]notes.Note, error) {
 	rows, err := salesforce.Query[noteRow](ctx, s.Client, soql)
 	if err != nil {
 		return nil, err
@@ -79,6 +96,35 @@ func (s *Store) NotesAfter(ctx context.Context, after notes.Cursor, until time.T
 		out = append(out, n)
 	}
 	return out, nil
+}
+
+// Client is a client found by FindClients.
+type Client struct {
+	ID   string `json:"Id"`
+	Name string `json:"Name"`
+}
+
+// idPattern is a 15- or 18-character Account Id.
+var idPattern = regexp.MustCompile(`^001[0-9A-Za-z]{12}([0-9A-Za-z]{3})?$`)
+
+// FindClients finds clients (Person Accounts) by Id or by name. A name
+// matches exactly first (SOQL ignores case); if nothing does, anywhere in
+// the name. At most 20 are returned. Used by the preview command, not by
+// the pipeline.
+func (s *Store) FindClients(ctx context.Context, idOrName string) ([]Client, error) {
+	idOrName = strings.TrimSpace(idOrName)
+	if idOrName == "" {
+		return nil, nil
+	}
+	const q = "SELECT Id, Name FROM Account WHERE IsPersonAccount = true AND %s ORDER BY Name, Id LIMIT 20"
+	if idPattern.MatchString(idOrName) {
+		return salesforce.Query[Client](ctx, s.Client, fmt.Sprintf(q, "Id = "+salesforce.Quote(idOrName)))
+	}
+	found, err := salesforce.Query[Client](ctx, s.Client, fmt.Sprintf(q, "Name = "+salesforce.Quote(idOrName)))
+	if err != nil || len(found) > 0 {
+		return found, err
+	}
+	return salesforce.Query[Client](ctx, s.Client, fmt.Sprintf(q, "Name LIKE "+salesforce.QuoteLike(idOrName)))
 }
 
 func (s *Store) toNote(r noteRow) (notes.Note, error) {

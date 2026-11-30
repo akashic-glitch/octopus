@@ -96,3 +96,22 @@ SF_LOGIN_URL=https://<my-domain>.my.salesforce.com SF_CLIENT_ID=... SF_CLIENT_SE
 ```
 
 Deploying: see the comments at the top of `fly.toml`.
+
+## Previewing what the model sees
+
+```sh
+set -a; . ./.env.sandbox; set +a
+go run ./cmd/octopus preview "Edith Carrow"            # newest note
+go run ./cmd/octopus preview --all 0019r00001KAs1ZAAT  # every note, by Account Id
+go run ./cmd/octopus preview --note <note Id> --user-only "Edith Carrow"
+```
+
+Prints the system prompt and user message a model would be sent for a
+client's session note: the pseudonymised note and the client's records, built
+by the same code as a real run. No model is called and nothing is written.
+A name matching several clients lists them; use the Id. The output is health
+information (pseudonymised, but with the client's records): handle it like
+the notes themselves.
+
+`scripts/seed-notes.sh <sandbox alias>` creates synthetic clients and notes
+to try it on.

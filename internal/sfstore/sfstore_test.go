@@ -230,3 +230,61 @@ func TestClientContext(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestFindClients(t *testing.T) {
+	var soql []string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query().Get("q")
+		soql = append(soql, q)
+		switch {
+		case strings.Contains(q, "Name = 'Edith'"):
+			w.Write([]byte(`{"done":true,"records":[]}`))
+		case strings.Contains(q, "Name LIKE"):
+			w.Write([]byte(`{"done":true,"records":[{"Id":"001000000000001AAA","Name":"Edith Carrow"}]}`))
+		default:
+			w.Write([]byte(`{"done":true,"records":[{"Id":"001000000000002AAA","Name":"O'Brien"}]}`))
+		}
+	})
+	ctx := context.Background()
+
+	// By Id: one query, by Id.
+	got, err := s.FindClients(ctx, " 001000000000002AAA ")
+	if err != nil || len(got) != 1 || len(soql) != 1 || !strings.Contains(soql[0], "IsPersonAccount = true AND Id = '001000000000002AAA'") {
+		t.Fatalf("by id: %v %v %q", got, err, soql)
+	}
+
+	// By name: exact first, then anywhere in the name.
+	soql = nil
+	got, err = s.FindClients(ctx, "Edith")
+	if err != nil || len(got) != 1 || got[0].Name != "Edith Carrow" || len(soql) != 2 || !strings.Contains(soql[1], "Name LIKE '%Edith%'") {
+		t.Fatalf("by name: %v %v %q", got, err, soql)
+	}
+
+	// Quotes and wildcards are escaped; an exact match stops there.
+	soql = nil
+	if _, err := s.FindClients(ctx, "O'Brien"); err != nil || len(soql) != 1 || !strings.Contains(soql[0], `Name = 'O\'Brien'`) {
+		t.Fatalf("quoting: %v %q", err, soql)
+	}
+	soql = nil
+	if _, err := s.FindClients(ctx, "  "); err != nil || len(soql) != 0 {
+		t.Fatalf("blank: %v %q", err, soql)
+	}
+}
+
+func TestClientNotes(t *testing.T) {
+	var soql []string
+	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
+		soql = append(soql, r.URL.Query().Get("q"))
+		w.Write([]byte(`{"done":true,"records":[{"Id":"a3n1","Name":"CN-1","maica_cc__Notes__c":"<p>She fell.</p>",
+			"CreatedDate":"2026-11-30T05:00:00.000+0000","LastModifiedDate":"2026-11-30T05:00:00.000+0000",
+			"maica_cc__Contact__r":{"AccountId":"001000000000001AAA","FirstName":"Edith","LastName":"Carrow"}}]}`))
+	})
+	got, err := s.ClientNotes(context.Background(), "001000000000001AAA", "a3n1", 5)
+	if err != nil || len(got) != 1 || got[0].Text != "She fell." || got[0].ClientLastName != "Carrow" {
+		t.Fatalf("notes %+v %v", got, err)
+	}
+	if !strings.Contains(soql[0], "WHERE maica_cc__Contact__r.AccountId = '001000000000001AAA' AND Id = 'a3n1' "+
+		"ORDER BY CreatedDate DESC, Id DESC LIMIT 5") {
+		t.Errorf("soql %q", soql[0])
+	}
+}
