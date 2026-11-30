@@ -1,3 +1,5 @@
 salesforce/
 .git/
 *.md
+.env*
+data/

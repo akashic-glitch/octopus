@@ -79,6 +79,7 @@ func TestOpenRouter(t *testing.T) {
 		"allow live": {"ALLOW_LIVE": "true"},
 		"alias":      {"OPENROUTER_MODEL": "~vendor/model-latest"},
 		"no key":     {"OPENROUTER_API_KEY": ""},
+		"too long":   {"OPENROUTER_MODEL": "vendor/" + strings.Repeat("m", 250)},
 		"unknown":    {"SUGGESTER": "magic"},
 	} {
 		if _, err := Load(env(base(extra)), time.Now()); err == nil {

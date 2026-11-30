@@ -4,7 +4,7 @@
     <description>Name of the producing language model</description>
     <externalId>false</externalId>
     <label>Model</label>
-    <length>32</length>
+    <length>255</length>
     <required>false</required>
     <trackTrending>false</trackTrending>
     <type>Text</type>

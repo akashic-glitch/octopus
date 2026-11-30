@@ -52,7 +52,16 @@ func (e *Error) Error() string { return fmt.Sprintf("model %d %s", e.Status, e.K
 func (e *Error) Transient() bool { return e.Retryable }
 
 // RetryableStatus reports whether an HTTP status from a provider is worth
-// retrying: rate limits, timeouts, overload and server errors.
+// retrying: rate limits, timeouts, overload and server errors, and also
+// problems with our account rather than the note: a bad or denied key (401,
+// 403), no credit (402), or no model or endpoint matching our settings (404).
+// Those don't clear up by themselves, but they mustn't count against the
+// note: a skipped note is a hidden suggestion. Octopus keeps retrying the
+// same note, and the health check fails, until someone fixes the account.
 func RetryableStatus(status int) bool {
-	return status == 408 || status == 409 || status == 429 || status >= 500
+	switch status {
+	case 401, 402, 403, 404, 408, 409, 429:
+		return true
+	}
+	return status >= 500
 }

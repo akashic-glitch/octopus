@@ -82,7 +82,9 @@ func TestOpenRouterErrors(t *testing.T) {
 		retryable bool
 	}{
 		{"rate limit", 429, `{"error":{"code":"rate_limit_exceeded","message":"` + secret + `"}}`, "rate_limit_exceeded", true},
-		{"numeric code", 401, `{"error":{"code":401,"message":"` + secret + `"},"error_type":"authentication"}`, "authentication", false},
+		{"numeric code", 401, `{"error":{"code":401,"message":"` + secret + `"},"error_type":"authentication"}`, "authentication", true},
+		{"no credit", 402, `{"error":{"code":402,"message":"` + secret + `"}}`, "http_402", true},
+		{"no endpoints", 404, `{"error":{"code":404,"message":"` + secret + `"}}`, "http_404", true},
 		{"free-text code", 400, `{"error":{"code":"` + secret + `"}}`, "http_400", false},
 		{"not json", 502, `<html>` + secret, "http_502", true},
 		{"failed in a 200", 200, `{"status":"failed","error":{"code":"server_error","message":"` + secret + `"}}`, "server_error", true},

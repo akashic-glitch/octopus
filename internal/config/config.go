@@ -117,6 +117,10 @@ func Load(getenv func(string) string, now time.Time) (Config, error) {
 			// which model made a suggestion.
 			errs = append(errs, errors.New("OPENROUTER_MODEL: pin a model, not an alias"))
 		}
+		if n := len("openrouter:" + c.OpenRouterModel); n > 255 {
+			// Recorded on every suggestion as Model__c, which is Text(255).
+			errs = append(errs, errors.New("OPENROUTER_MODEL: too long for Suggestion__c.Model__c"))
+		}
 		if !strings.HasPrefix(c.OpenRouterBaseURL, "https://") {
 			errs = append(errs, errors.New("OPENROUTER_BASE_URL must be https://"))
 		}

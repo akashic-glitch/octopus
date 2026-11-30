@@ -1,5 +1,5 @@
 /octopus
 /data/
-.env
+.env*
 salesforce/.sf/
 salesforce/.sfdx/
