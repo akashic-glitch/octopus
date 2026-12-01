@@ -1,0 +1,187 @@
+{
+ "name": "Goals__c",
+ "fields": [
+  {
+   "name": "Id",
+   "type": "id",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Name",
+   "type": "string",
+   "length": 80,
+   "picklistValues": []
+  },
+  {
+   "name": "Client_Name__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Date_Added__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Added_By__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Progress__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Review_Date__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Target_Date__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Status__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Achieved",
+     "active": true
+    },
+    {
+     "value": "Working Towards",
+     "active": true
+    },
+    {
+     "value": "Refocused",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Goal__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Related_To__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Assisted Shopping",
+     "active": true
+    },
+    {
+     "value": "Domestic Assistance",
+     "active": true
+    },
+    {
+     "value": "Exercise Physiology",
+     "active": true
+    },
+    {
+     "value": "Gardening",
+     "active": true
+    },
+    {
+     "value": "Home Maintenance",
+     "active": true
+    },
+    {
+     "value": "In-Home Respite",
+     "active": true
+    },
+    {
+     "value": "Massage Therapy",
+     "active": true
+    },
+    {
+     "value": "Meal Preparation",
+     "active": true
+    },
+    {
+     "value": "Nursing",
+     "active": true
+    },
+    {
+     "value": "Nutrition and Dietetics",
+     "active": true
+    },
+    {
+     "value": "Occupational Therapy",
+     "active": true
+    },
+    {
+     "value": "Other",
+     "active": true
+    },
+    {
+     "value": "Personal Care",
+     "active": true
+    },
+    {
+     "value": "Physiotherapy",
+     "active": true
+    },
+    {
+     "value": "Podiatry",
+     "active": true
+    },
+    {
+     "value": "Social Support",
+     "active": true
+    },
+    {
+     "value": "Supply Products",
+     "active": true
+    },
+    {
+     "value": "Transport",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Plan_to_Achieve__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Identified_Barriers_or_Concerns__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Formula_Name__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Added_By_Formula__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Reablement_Goal__c",
+   "type": "boolean",
+   "length": 0,
+   "picklistValues": []
+  }
+ ]
+}

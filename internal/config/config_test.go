@@ -18,7 +18,7 @@ func TestDefaults(t *testing.T) {
 	}
 	if c.SFLoginURL != "https://example--dev.sandbox.my.salesforce.com" || c.SFAPIVersion != "v64.0" ||
 		c.PollInterval != 90*time.Second || c.SettleDelay != time.Minute || c.BatchSize != 200 ||
-		c.CheckpointPath != "/data/checkpoint.json" || !c.StartFrom.Equal(now) || c.AllowLive ||
+		c.CheckpointDir != "/data" || len(c.Sources) != 1 || c.Sources[0].Object != "maica_cc__Participant_Note__c" || !c.StartFrom.Equal(now) || c.AllowLive ||
 		c.OrgTimeZone.String() != "Australia/Sydney" || c.HTTPAddr != ":8080" {
 		t.Errorf("config %+v", c)
 	}
@@ -70,7 +70,7 @@ func TestOpenRouter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Suggester != "openrouter" || c.OpenRouterBaseURL != "https://openrouter.ai/api/v1" || c.ModelMaxTokens != 16384 ||
+	if c.Suggester != "openrouter" || c.OpenRouterBaseURL != "https://openrouter.ai/api/v1" || c.ModelMaxTokens != 16384 || c.ModelReasoningEffort != "low" ||
 		strings.Join(c.OpenRouterProviders, "|") != "amazon-bedrock|google-vertex" {
 		t.Errorf("config %+v", c)
 	}
@@ -81,10 +81,41 @@ func TestOpenRouter(t *testing.T) {
 		"no key":     {"OPENROUTER_API_KEY": ""},
 		"too long":   {"OPENROUTER_MODEL": "vendor/" + strings.Repeat("m", 250)},
 		"max tokens": {"MODEL_MAX_TOKENS": "lots"},
+		"effort":     {"MODEL_REASONING_EFFORT": "lots"},
 		"unknown":    {"SUGGESTER": "magic"},
 	} {
 		if _, err := Load(env(base(extra)), time.Now()); err == nil {
 			t.Errorf("%s: want an error", name)
 		}
+	}
+}
+
+func TestSources(t *testing.T) {
+	base := map[string]string{"SF_LOGIN_URL": "https://example.my.salesforce.com", "SF_CLIENT_ID": "id", "SF_CLIENT_SECRET": "s"}
+	with := func(k, v string) map[string]string {
+		m := map[string]string{k: v}
+		for a, b := range base {
+			m[a] = b
+		}
+		return m
+	}
+	c, err := Load(env(with("SOURCES", "notes, AH,HCP_Assessment__c,ah")), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range c.Sources {
+		got = append(got, s.Object)
+	}
+	if strings.Join(got, ",") != "maica_cc__Participant_Note__c,Assessment__c,HCP_Assessment__c" {
+		t.Errorf("sources %v", got)
+	}
+	for k, v := range map[string]string{"SOURCES": "notes,calls", "CHECKPOINT_PATH": "/data/checkpoint.json"} {
+		if _, err := Load(env(with(k, v)), time.Now()); err == nil {
+			t.Errorf("%s=%s: want an error", k, v)
+		}
+	}
+	if _, err := Load(env(with("SOURCES", " , ")), time.Now()); err == nil {
+		t.Error("no sources: want an error")
 	}
 }

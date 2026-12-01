@@ -33,7 +33,7 @@ func props(t *testing.T, schema map[string]any, path ...string) map[string]any {
 
 func TestSchemaFromSourceRegistry(t *testing.T) {
 	types := sourceTypes()
-	if len(types) != 2 || types[0].Key != "CLINICAL_EVENT" || types[1].Key != "CREATE_RISK" {
+	if len(types) != 3 || types[0].Key != "CLINICAL_EVENT" || types[1].Key != "CREATE_GOAL" || types[2].Key != "CREATE_RISK" {
 		t.Fatalf("offered %v", types)
 	}
 	schema := Schema(types)
@@ -139,11 +139,11 @@ func TestOffered(t *testing.T) {
 		return out
 	}
 	// No risks on file: nothing to update. A required lookup can't be asked for.
-	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_RISK"}) {
+	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_RISK"}) {
 		t.Errorf("offered %v", got)
 	}
 	recs := []suggest.Record{{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls"}}
-	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_RISK", "UPDATE_RISK"}) {
+	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_RISK", "UPDATE_RISK"}) {
 		t.Errorf("offered with a risk %v", got)
 	}
 	s := typeSchema(&upd)
@@ -171,11 +171,18 @@ func TestPrompts(t *testing.T) {
 		}
 	}
 
-	user := UserMessage(suggest.Input{Text: "[CLIENT] fell.", Context: []suggest.Record{
+	user := UserMessage(suggest.Input{Text: "[CLIENT] fell.", Kind: "session note", Context: []suggest.Record{
 		{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls;\n\n  Status: Current"}}})
 	if !strings.Contains(user, "R1 (Risk__c):\n  Category: Falls;\n  Status: Current\n</records>") ||
-		!strings.HasSuffix(user, "<note>\n[CLIENT] fell.\n</note>") {
+		!strings.HasSuffix(user, "The session note:\n<record>\n[CLIENT] fell.\n</record>") {
 		t.Errorf("user message:\n%s", user)
+	}
+	if strings.Contains(user, "reassessment") {
+		t.Error("a note called a reassessment")
+	}
+	user = UserMessage(suggest.Input{Text: "Recent Falls Details: Fell.", Kind: "allied health assessment", Form: true, Previous: "2026-08-14"})
+	if !strings.Contains(user, "This is a reassessment. The client's previous allied health assessment is dated 2026-08-14.\n\nThe allied health assessment:\n<record>") {
+		t.Errorf("reassessment message:\n%s", user)
 	}
 }
 

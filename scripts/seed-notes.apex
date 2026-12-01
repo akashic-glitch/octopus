@@ -1,11 +1,11 @@
 // Synthetic test data for Octopus: four Person Account clients, a Staff__c
-// record for the user running this, an existing falls risk for one client,
-// and one session note per scenario.
+// record for the user running this, an existing falls risk and goal for one
+// client, one session note per scenario, and three assessments.
 // Run through scripts/seed-notes.sh, which refuses non-sandbox orgs.
 //
 // Everything here is made up. Clients are found again by name and the
 // marker in Description, so re-running reuses them; notes are always new
-// (re-run to get more notes for Octopus to pick up).
+// (re-run to get more notes and assessments for Octopus to pick up).
 
 final String MARKER = 'Octopus synthetic test client';
 
@@ -70,6 +70,17 @@ if ([SELECT COUNT() FROM Risk__c WHERE Client_Name__c = :edith AND Risk_Status__
     );
 }
 
+// Edith also has a fall on file from ten days ago, created once, so a model
+// given client context should see it ("Clinical event: Fall") and say a
+// fall it proposes may repeat it.
+if ([SELECT COUNT() FROM Clinicial_Indicator__c WHERE Client_Name__c = :edith AND Category__c = 'Fall'] == 0) {
+    insert new Clinicial_Indicator__c(
+        Client_Name__c = edith, Category__c = 'Fall', Date_Reported__c = Date.today().addDays(-10),
+        Reported_By_Internal__c = myStaff,
+        Detail__c = 'Lost her balance getting up from her armchair and sat down on the floor. No injuries.'
+    );
+}
+
 // One note per scenario. What each should produce (rules suggester):
 //   fall        CREATE_RISK + CLINICAL_EVENT (fall)
 //   hospital    CLINICAL_EVENT (hospital admission)
@@ -122,4 +133,72 @@ for (List<String> s : scenarios) {
     ));
 }
 insert notes;
-System.debug(LoggingLevel.ERROR, 'Octopus seed: ' + newClients.size() + ' new client(s), ' + notes.size() + ' note(s) created');
+
+// Edith has a goal to work towards, created once, so an assessment can
+// report progress on it (UPDATE_GOAL).
+if ([SELECT COUNT() FROM Goals__c WHERE Client_Name__c = :edith AND Status__c = 'Working Towards'] == 0) {
+    insert new Goals__c(Client_Name__c = edith, Status__c = 'Working Towards', Added_By__c = myStaff,
+        Date_Added__c = Date.today().addMonths(-3), Goal__c = 'Walk to the letterbox and back each day with her walker.',
+        Plan_to_Achieve__c = 'Physio home exercise program twice a week.');
+}
+
+// Edith had an initial AH assessment three months ago, created once, so her
+// new one is a reassessment. (Status__c defaults to Draft, which wouldn't
+// count; production assessments from before Status__c existed are blank,
+// which does.) Octopus reads this one too, as a first assessment.
+if ([SELECT COUNT() FROM Assessment__c WHERE Client_Name__c = :edith AND Status__c = 'Complete'
+     AND Assessment_Type__c = 'Initial Assessment'] == 0) {
+    insert new Assessment__c(
+        Client_Name__c = edith, Status__c = 'Complete', Assessment_Type__c = 'Initial Assessment',
+        Service_Type__c = 'Physiotherapy', Practitioner__c = me, Assessment_Date__c = Date.today().addMonths(-3),
+        Recent_Falls_Details__c = 'Two falls in the past year getting up from low chairs.'
+    );
+}
+
+// Assessments. Octopus reads one only when it's Complete (Completed_At__c
+// is set by a flow), so the Draft one should produce nothing. Clinical
+// events are offered only for a reassessment (an earlier non-Draft
+// assessment of the same object for the client).
+//   AH, Edith, Complete: a reassessment: CLINICAL_EVENT (the two falls in
+//                        the past month, not the older ones), CREATE_GOAL
+//                        (new goals), UPDATE_GOAL (letterbox progress),
+//                        UPDATE_RISK (falls risk)
+//   SAH, Joan, Complete: her first (on the first seed run): no
+//                        CLINICAL_EVENT; contacts and GP named in their own
+//                        fields become [CONTACT_n]; CREATE_RISK (choking,
+//                        front step)
+//   AH, Margaret, Draft: ignored, and doesn't make a later one a reassessment
+List<SObject> assessmentsToInsert = new List<SObject>();
+assessmentsToInsert.add(new Assessment__c(
+    Client_Name__c = edith, Status__c = 'Complete', Assessment_Type__c = 'Reassessment',
+    Service_Type__c = 'Physiotherapy', Practitioner__c = me, Assessment_Date__c = Date.today(),
+    Recent_Falls_Details__c = 'Two falls in the past month, both getting up from her armchair. No injuries.',
+    Recent_Falls_Mitigation__c = 'Seat cushion back on the armchair. Walker kept beside the chair.',
+    Fear_of_Falling__c = 'Says she is now nervous walking to the letterbox on her own.',
+    Previous_Goal_1__c = 'Walk to the letterbox and back each day with her walker.',
+    Progress_on_Goal_1__c = 'Managing three or four days a week; stops when the driveway is wet.',
+    New_Goal_1__c = 'Stand up from her armchair without using her hands, five times in a row.',
+    New_Goal_2__c = 'Feel confident walking to the letterbox on her own every day.',
+    Identified_Risks__c = 'Falls when standing from low seating; reduced confidence outdoors.',
+    Assessment_Summary__c = 'Strength has improved but confidence has dropped after the recent falls. '
+        + 'Continue home exercise program; add sit-to-stand practice.'
+));
+assessmentsToInsert.add(new HCP_Assessment__c(
+    Client_Name__c = clients.get('Joan Whitaker').Id, Status__c = 'Complete', Assessment_Date__c = Date.today(),
+    Primary_Contact_Name__c = 'Susan Whitaker', Primary_Contact_Description__c = 'Daughter',
+    Primary_Contact_Phone__c = '0412 345 678', Primary_Contact_Email__c = 'susan.whitaker@example.com',
+    GP_Name__c = 'Dr Marcus Lin',
+    Main_Concerns__c = 'Coughing when eating bread and meat. Tripped on the front step last month.',
+    Living_Situation__c = 'Lives alone in a single-storey house. Susan visits on Sundays.',
+    Swallowing_Concerns__c = 'Coughs during meals with dry or tough food; no speech pathology review yet.',
+    Home_Modifications_Maintenance_Required__c = 'Rail needed at the front step.',
+    Case_Manager_Recommendations__c = 'Refer to speech pathology. Arrange a handrail for the front step.'
+));
+assessmentsToInsert.add(new Assessment__c(
+    Client_Name__c = clients.get('Margaret Hollis').Id, Status__c = 'Draft', Assessment_Type__c = 'Initial Assessment',
+    Service_Type__c = 'Physiotherapy', Practitioner__c = me, Assessment_Date__c = Date.today(),
+    Recent_Falls_Details__c = 'Draft: fell in the kitchen reaching for a cup.'
+));
+insert assessmentsToInsert;
+System.debug(LoggingLevel.ERROR, 'Octopus seed: ' + newClients.size() + ' new client(s), ' + notes.size() + ' note(s), '
+    + assessmentsToInsert.size() + ' assessment(s) created');

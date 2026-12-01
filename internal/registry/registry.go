@@ -43,7 +43,10 @@ type ActionType struct {
 	Operation           string // Create or Update
 	Mode                string
 	ConfidenceThreshold float64
-	FieldMap            FieldMap
+	// Sources are the source objects the type may be proposed for (from
+	// Sources__c). Empty: every source.
+	Sources  []Source
+	FieldMap FieldMap
 	// Specs maps payload key → the target field's describe. Every key in
 	// FieldMap.Fields has a spec, or the type isn't loaded (see Build).
 	Specs map[string]salesforce.FieldDescribe
@@ -59,6 +62,38 @@ var OwnedKeys = []string{"dateAdded", "dateReported", "assessedBy", "reportedBy"
 func IsOwned(key string) bool { return slices.Contains(OwnedKeys, key) }
 
 func (t *ActionType) IsUpdate() bool { return t.Operation == "Update" }
+
+// Source is one entry of Sources__c: a source object's API name, with
+// ":reassessment" after it when the type may be proposed only for a
+// reassessment (a client's assessment after their first).
+type Source struct {
+	Object       string
+	Reassessment bool
+}
+
+// reassessmentSuffix marks a Sources__c entry as reassessments only.
+const reassessmentSuffix = ":reassessment"
+
+// AppliesTo reports whether the type may be proposed for a record of the
+// given source object; reassessment says whether the record is an
+// assessment after the client's first.
+func (t *ActionType) AppliesTo(object string, reassessment bool) bool {
+	return len(t.Sources) == 0 || slices.ContainsFunc(t.Sources, func(s Source) bool {
+		return strings.EqualFold(s.Object, object) && (reassessment || !s.Reassessment)
+	})
+}
+
+// For returns the types that may be proposed for a record of the given
+// source object (see AppliesTo).
+func (r Registry) For(object string, reassessment bool) Registry {
+	out := Registry{}
+	for k, t := range r {
+		if t.AppliesTo(object, reassessment) {
+			out[k] = t
+		}
+	}
+	return out
+}
 
 // Keys returns the payload keys in a stable order.
 func (t *ActionType) Keys() []string {
@@ -98,11 +133,12 @@ type Row struct {
 	Field_Map__c            string   `json:"Field_Map__c"`
 	Mode__c                 string   `json:"Mode__c"`
 	Confidence_Threshold__c *float64 `json:"Confidence_Threshold__c"`
+	Sources__c              *string  `json:"Sources__c"`
 }
 
 // Query selects the entries Octopus may propose. SOQL, not getInstance, so
 // the long-text field map isn't truncated.
-const Query = `SELECT DeveloperName, MasterLabel, Target_Object__c, Operation__c, Field_Map__c, Mode__c, Confidence_Threshold__c ` +
+const Query = `SELECT DeveloperName, MasterLabel, Target_Object__c, Operation__c, Field_Map__c, Mode__c, Confidence_Threshold__c, Sources__c ` +
 	`FROM Suggestion_Action_Type__mdt WHERE Mode__c IN ('Shadow', 'Live')`
 
 // Build joins registry rows with target-object describes. An entry that is
@@ -142,6 +178,24 @@ func buildOne(r Row, d salesforce.ObjectDescribe) (t *ActionType, errs, warns []
 	}
 	if r.Confidence_Threshold__c != nil {
 		t.ConfidenceThreshold = *r.Confidence_Threshold__c
+	}
+	if r.Sources__c != nil {
+		for _, src := range strings.Split(*r.Sources__c, ",") {
+			src = strings.TrimSpace(src)
+			object, qualifier, qualified := strings.Cut(src, ":")
+			object = strings.TrimSpace(object)
+			switch {
+			case object == "":
+			case !qualified:
+				t.Sources = append(t.Sources, Source{Object: object})
+			case strings.EqualFold(":"+strings.TrimSpace(qualifier), reassessmentSuffix):
+				t.Sources = append(t.Sources, Source{Object: object, Reassessment: true})
+			default:
+				// Left out, so the type isn't proposed for that source
+				// rather than proposed more widely than meant.
+				warns = append(warns, fmt.Sprintf("%s: Sources__c entry %q has an unknown qualifier; it's ignored", r.DeveloperName, src))
+			}
+		}
 	}
 	if err := json.Unmarshal([]byte(r.Field_Map__c), &t.FieldMap); err != nil {
 		fail("field map is not valid JSON")

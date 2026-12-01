@@ -11,24 +11,26 @@ import (
 	"strings"
 
 	"octopus/internal/model"
-	"octopus/internal/notes"
 	"octopus/internal/pipeline"
 	"octopus/internal/sfstore"
+	"octopus/internal/source"
 )
 
 // previewStore is what the preview command reads: the pipeline's store,
-// plus finding a client and their notes.
+// plus finding a client and their records.
 type previewStore interface {
 	pipeline.Store
 	FindClients(ctx context.Context, idOrName string) ([]sfstore.Client, error)
-	ClientNotes(ctx context.Context, clientID, noteID string, limit int) ([]notes.Note, error)
+	ClientRecords(ctx context.Context, src source.Spec, clientID, id string, limit int) ([]source.Record, error)
 }
 
-const previewUsage = `usage: octopus preview [--note <Id>] [--all] [--user-only] <client name or Account Id>
+const previewUsage = `usage: octopus preview [--source notes|ah|sah] [--record <Id>] [--all] [--user-only] <client name or Account Id>
 
 Prints the prompt a model would be sent for a client's newest session note
-(or the note given, or all of them with --all), built by the same code as a
-real run. No model is called and nothing is written to Salesforce.
+(or newest assessment with --source ah or sah; the record given; or all of
+them with --all), built by the same code as a real run. No model is called
+and nothing is written to Salesforce. Assessments of any status are shown;
+a real run reads one only once it's Complete.
 
 The output is health information (pseudonymised, with the client's records):
 handle it like the notes themselves.
@@ -41,7 +43,9 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	fs.SetOutput(w)
 	fs.Usage = func() { fmt.Fprint(w, previewUsage) }
-	noteID := fs.String("note", "", "preview this note instead of the newest")
+	srcName := fs.String("source", "notes", "which records: notes, ah or sah")
+	recordID := fs.String("record", "", "preview this record instead of the newest")
+	fs.StringVar(recordID, "note", "", "the same as --record")
 	all := fs.Bool("all", false, "preview every note, newest first")
 	userOnly := fs.Bool("user-only", false, "leave out the system prompt")
 	if err := fs.Parse(args); err != nil {
@@ -52,6 +56,10 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 		return errors.New("preview: give a client name or Account Id")
 	}
 	query := strings.Join(fs.Args(), " ") // names needn't be quoted
+	src, ok := source.Lookup(*srcName)
+	if !ok {
+		return fmt.Errorf("preview: unknown source %q (want notes, ah or sah)", *srcName)
+	}
 
 	clients, err := store.FindClients(ctx, query)
 	if err != nil {
@@ -71,18 +79,18 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 	client := clients[0]
 
 	limit := 1
-	if *all || *noteID != "" {
+	if *all || *recordID != "" {
 		limit = 200
 	}
-	ns, err := store.ClientNotes(ctx, client.ID, *noteID, limit)
+	ns, err := store.ClientRecords(ctx, src, client.ID, *recordID, limit)
 	if err != nil {
-		return fmt.Errorf("loading notes: %s", pipeline.SafeError(err))
+		return fmt.Errorf("loading records: %s", pipeline.SafeError(err))
 	}
 	if len(ns) == 0 {
-		if *noteID != "" {
-			return fmt.Errorf("%s has no note %s", client.Name, *noteID)
+		if *recordID != "" {
+			return fmt.Errorf("%s has no %s %s", client.Name, src.Kind, *recordID)
 		}
-		return fmt.Errorf("%s has no session notes", client.Name)
+		return fmt.Errorf("%s has no %ss", client.Name, src.Kind)
 	}
 	reg, _, err := store.Registry(ctx)
 	if err != nil {
@@ -106,15 +114,18 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 			Log:           slog.New(slog.DiscardHandler),
 		}
 		c, err := p.Process(ctx, n, reg)
-		fmt.Fprintf(w, "\n######## Note %s (%s), dated %s\n", n.Name, n.ID, n.Date)
+		fmt.Fprintf(w, "\n######## %s %s (%s), dated %s\n", capitalise(src.Kind), n.Name, n.ID, n.Date)
+		if src.Form && n.Status != "Complete" {
+			fmt.Fprintf(w, "Status %s: a real run only reads an assessment once it's Complete.\n", orBlank(n.Status))
+		}
 		switch {
 		case err != nil:
 			return fmt.Errorf("note %s: %s", n.ID, pipeline.SafeError(err))
 		case c.Skipped != "":
-			fmt.Fprintf(w, "A real run would skip this note (%s): nothing is sent.\n", c.Skipped)
+			fmt.Fprintf(w, "A real run would skip this record (%s): nothing is sent.\n", c.Skipped)
 			continue
 		case capture.req == nil:
-			fmt.Fprintln(w, "No action type can be offered for this note, so nothing is sent.")
+			fmt.Fprintln(w, "No action type can be offered for this record, so nothing is sent.")
 			continue
 		}
 		if !*userOnly {
@@ -149,3 +160,17 @@ type readOnly struct{ pipeline.Store }
 func (readOnly) Suggestions(context.Context, string) ([]pipeline.Existing, error) { return nil, nil }
 func (readOnly) Upsert(context.Context, []pipeline.Suggestion) error              { return nil }
 func (readOnly) Supersede(context.Context, []string) error                        { return nil }
+
+func capitalise(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func orBlank(s string) string {
+	if s == "" {
+		return "(blank)"
+	}
+	return s
+}

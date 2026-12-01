@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -14,10 +15,10 @@ import (
 
 	"octopus/internal/model"
 	"octopus/internal/model/modeltest"
-	"octopus/internal/notes"
 	"octopus/internal/registry"
 	"octopus/internal/registry/registrytest"
 	"octopus/internal/salesforce"
+	"octopus/internal/source"
 	"octopus/internal/suggest"
 )
 
@@ -25,7 +26,7 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type fakeStore struct {
 	staff       map[string]string
-	notes       []notes.Note
+	notes       []source.Record
 	reg         registry.Registry
 	existing    map[string][]Existing
 	upserted    []Suggestion
@@ -37,11 +38,11 @@ type fakeStore struct {
 	registryErr error
 }
 
-func (f *fakeStore) NotesAfter(_ context.Context, after notes.Cursor, until time.Time, limit int) ([]notes.Note, error) {
+func (f *fakeStore) RecordsAfter(_ context.Context, src source.Spec, after source.Cursor, until time.Time, limit int) ([]source.Record, error) {
 	f.fetchCalls++
-	var out []notes.Note
+	var out []source.Record
 	for _, n := range f.notes {
-		if after.After(n) && !n.LastModified.After(until) && len(out) < limit {
+		if n.Object == src.Object && after.After(n) && !n.Version.After(until) && len(out) < limit {
 			out = append(out, n)
 		}
 	}
@@ -83,7 +84,7 @@ func (f *fakeStore) Upsert(_ context.Context, s []Suggestion) error {
 		payload, _ := json.Marshal(sg.Payload)
 		f.existing[sg.SourceID] = append(f.existing[sg.SourceID], Existing{
 			ID: "sug-" + sg.Key[:8], Key: sg.Key, ActionType: sg.ActionType, TargetID: sg.TargetID, Status: sg.Status,
-			SourceVersion: sg.SourceVersion, Evidence: sg.Evidence, Payload: string(payload)})
+			SourceVersion: sg.SourceVersion, RunID: sg.RunID, Evidence: sg.Evidence, Payload: string(payload)})
 	}
 	return nil
 }
@@ -112,18 +113,18 @@ func (c *counting) Suggest(ctx context.Context, in suggest.Input) ([]suggest.Pro
 }
 
 type memCheckpoints struct {
-	c     notes.Cursor
+	c     source.Cursor
 	saved bool
 }
 
-func (m *memCheckpoints) Load() (notes.Cursor, bool, error) { return m.c, m.saved, nil }
-func (m *memCheckpoints) Save(c notes.Cursor) error         { m.c, m.saved = c, true; return nil }
+func (m *memCheckpoints) Load() (source.Cursor, bool, error) { return m.c, m.saved, nil }
+func (m *memCheckpoints) Save(c source.Cursor) error         { m.c, m.saved = c, true; return nil }
 
 var t0 = time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)
 
-func note(id string, at time.Time, text string) notes.Note {
-	return notes.Note{ID: id, ClientID: "001000000000001AAA", AuthorID: "005000000000001AAA",
-		Date: "2026-11-26", LastModified: at, Text: text}
+func note(id string, at time.Time, text string) source.Record {
+	return source.Record{Spec: source.Notes, ID: id, ClientID: "001000000000001AAA", AuthorID: "005000000000001AAA",
+		Date: "2026-11-26", Version: at, LastModified: at, Text: text}
 }
 
 // riskOnly is the real CREATE_RISK entry on its own, so a fall proposes one
@@ -158,7 +159,7 @@ func TestProcessWritesShadowSuggestion(t *testing.T) {
 	if s.Payload["category"] != "Falls" || s.Payload["dateAdded"] != "2026-11-26" || s.Payload["details"] != s.Evidence {
 		t.Errorf("payload %v", s.Payload)
 	}
-	if s.SourceObject != notes.Object || s.SourceID != n.ID || !s.SourceVersion.Equal(t0) ||
+	if s.SourceObject != source.Notes.Object || s.SourceID != n.ID || !s.SourceVersion.Equal(t0) ||
 		s.ClientID != n.ClientID || s.AssignedTo != n.AuthorID || s.Model != "rules" || len(s.RunID) != 18 {
 		t.Errorf("suggestion %+v", s)
 	}
@@ -172,7 +173,7 @@ func TestProcessWritesShadowSuggestion(t *testing.T) {
 // the run id, and a new version must get a new one.
 func TestRunIDFollowsVersion(t *testing.T) {
 	text := "She fell in the bathroom on Tuesday."
-	runOf := func(n notes.Note) string {
+	runOf := func(n source.Record) string {
 		store := &fakeStore{}
 		if _, err := newProcessor(store).Process(context.Background(), n, riskOnly(registry.ModeShadow)); err != nil {
 			t.Fatal(err)
@@ -220,12 +221,12 @@ func TestProcessSkipsAndNoMatch(t *testing.T) {
 	reg := riskOnly(registry.ModeShadow)
 	for _, tc := range []struct {
 		name string
-		n    notes.Note
+		n    source.Record
 		reg  registry.Registry
 		skip string
 	}{
 		{"empty", note("a1", t0, "  "), reg, "empty"},
-		{"no client", func() notes.Note { n := note("a1", t0, "fell"); n.ClientID = ""; return n }(), reg, "no client"},
+		{"no client", func() source.Record { n := note("a1", t0, "fell"); n.ClientID = ""; return n }(), reg, "no client"},
 		{"no types", note("a1", t0, "fell"), registry.Registry{}, "no action types enabled"},
 		{"no match", note("a1", t0, "Enjoyed the music group."), reg, ""},
 	} {
@@ -365,7 +366,7 @@ func TestProcessSupersedesOnlyTheSameSuggestion(t *testing.T) {
 	// v2 only adds a sentence: the risk is proposed again from the same
 	// sentence, so it replaces the v1 one. Closed and other-type suggestions stay.
 	v2 := v1
-	v2.LastModified, v2.Text = t0.Add(time.Hour), "She fell in the bathroom.  Lunch was good."
+	v2.Version, v2.LastModified, v2.Text = t0.Add(time.Hour), t0.Add(time.Hour), "She fell in the bathroom.  Lunch was good."
 	c, err := p.Process(context.Background(), v2, reg)
 	if err != nil {
 		t.Fatal(err)
@@ -378,14 +379,14 @@ func TestProcessSupersedesOnlyTheSameSuggestion(t *testing.T) {
 	// suggestion, so it stays open (a duplicate, not a hidden suggestion).
 	store.superseded = nil
 	v3 := v1
-	v3.LastModified, v3.Text = t0.Add(2*time.Hour), "She fell in the shower."
+	v3.Version, v3.LastModified, v3.Text = t0.Add(2*time.Hour), t0.Add(2*time.Hour), "She fell in the shower."
 	if c, err := p.Process(context.Background(), v3, reg); err != nil || c.Written != 1 || len(store.superseded) != 0 {
 		t.Fatalf("v3: counts %+v err %v superseded %v", c, err, store.superseded)
 	}
 
 	// v4 proposes nothing: everything stays.
 	v4 := v1
-	v4.LastModified, v4.Text = t0.Add(3*time.Hour), "Enjoyed the music group."
+	v4.Version, v4.LastModified, v4.Text = t0.Add(3*time.Hour), t0.Add(3*time.Hour), "Enjoyed the music group."
 	if _, err := p.Process(context.Background(), v4, reg); err != nil || len(store.superseded) != 0 {
 		t.Errorf("v4: err %v superseded %v", err, store.superseded)
 	}
@@ -417,14 +418,14 @@ func TestProcessSupersedeAmbiguous(t *testing.T) {
 
 func newPoller(store *fakeStore, cp *memCheckpoints) *Poller {
 	return &Poller{
-		Store: store, Processor: newProcessor(store), Checkpoints: cp,
+		Source: source.Notes, Store: store, Processor: newProcessor(store), Checkpoints: cp,
 		Interval: time.Minute, Settle: time.Minute, StartFrom: t0.Add(-time.Hour),
 		BatchSize: 2, MaxAttempts: 3, Log: quiet, Now: func() time.Time { return t0.Add(10 * time.Minute) },
 	}
 }
 
 func TestPollerAdvancesCheckpointThroughPages(t *testing.T) {
-	store := &fakeStore{reg: riskOnly(registry.ModeShadow), notes: []notes.Note{
+	store := &fakeStore{reg: riskOnly(registry.ModeShadow), notes: []source.Record{
 		note("a01000000000001AAA", t0, "She fell."),
 		note("a01000000000002AAA", t0, "Lunch was good."),
 		note("a01000000000003AAA", t0.Add(time.Minute), "He tripped on the rug."),
@@ -457,7 +458,7 @@ func TestPollerAdvancesCheckpointThroughPages(t *testing.T) {
 }
 
 func TestPollerRetriesThenSkips(t *testing.T) {
-	store := &fakeStore{reg: riskOnly(registry.ModeShadow), notes: []notes.Note{
+	store := &fakeStore{reg: riskOnly(registry.ModeShadow), notes: []source.Record{
 		note("a01000000000001AAA", t0, "She fell."),
 		note("a01000000000002AAA", t0.Add(time.Second), "He fell."),
 	}}
@@ -534,7 +535,7 @@ func TestStaffAndClinicalEvent(t *testing.T) {
 	n := note("a01000000000001AAA", t0, "She fell in the bathroom.")
 	store := &fakeStore{
 		reg:   registrytest.Registry(registry.ModeShadow),
-		notes: []notes.Note{n},
+		notes: []source.Record{n},
 		staff: map[string]string{n.AuthorID: staffID},
 	}
 	p := newPoller(store, &memCheckpoints{})
@@ -562,7 +563,7 @@ func TestStaffAndClinicalEvent(t *testing.T) {
 
 	// No Staff record for the author: left blank, still proposed.
 	store.upserted, store.staff = nil, nil
-	store.notes = []notes.Note{note("a01000000000002AAA", t0.Add(time.Second), "She fell again.")}
+	store.notes = []source.Record{note("a01000000000002AAA", t0.Add(time.Second), "She fell again.")}
 	if err := p.Cycle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -617,7 +618,7 @@ func TestProcessPseudonymises(t *testing.T) {
 		t.Fatalf("counts %+v", c)
 	}
 	s := store.upserted[0]
-	if s.Evidence != "Mary Smith fell in the bathroom; Will Rose helped." || !notes.ContainsVerbatim(n.Text, s.Evidence) {
+	if s.Evidence != "Mary Smith fell in the bathroom; Will Rose helped." || !source.ContainsVerbatim(n.Text, s.Evidence) {
 		t.Errorf("evidence %q", s.Evidence)
 	}
 	// A token comes back as the first form of the name the note used.
@@ -735,5 +736,86 @@ func TestProcessWithModel(t *testing.T) {
 		s.Payload["detail"] != "Mary Smith slipped in the shower and was found by Will Rose." ||
 		s.Rationale != "Mary Smith had a fall." || s.Model != "fake" || s.PromptVersion != model.PromptVersion {
 		t.Errorf("suggestion %+v", s)
+	}
+}
+
+// An assessment: offered risks and goals but not clinical events, contacts
+// tokenised, evidence held to one field, and its version (Completed_At__c)
+// kept apart from the LastModifiedDate written for the stale check.
+func TestProcessAssessment(t *testing.T) {
+	completed, modified := t0, t0.Add(5*time.Minute) // the SAH flow saves again after completion
+	n := source.Record{Spec: source.SAHAssessments, ID: "a0H000000000001AAA", ClientID: "001000000000001AAA",
+		AuthorID: "005000000000001AAA", Date: "2026-11-26", Version: completed, LastModified: modified,
+		ClientFirstName: "Joan", ClientLastName: "Whitaker", Others: []string{"Susan Whitaker (daughter)", "Dr Anita Patel"},
+		Text: "Primary Contact Name: Susan Whitaker (daughter)\n\nGP Name: Dr Anita Patel\n\n" +
+			"Recent Falls Details: Tripped on the front step in October.\n\n" +
+			"Home Modifications Maintenance Required: Rail needed at the front step."}
+	ev := func(e string) suggest.Proposal {
+		return suggest.Proposal{ActionType: "CREATE_RISK", Evidence: e, Rationale: "Falls risk.", Confidence: 0.8,
+			Payload: map[string]any{"details": "Trips on the front step.", "category": "Falls"}}
+	}
+	sg := &seeingInput{fixedSuggester: fixedSuggester{[]suggest.Proposal{
+		ev("Recent Falls Details: Tripped on the front step in October."),
+		ev("in October. Home Modifications Maintenance Required: Rail needed"), // crosses two fields
+		{ActionType: "CLINICAL_EVENT", Evidence: "Tripped on the front step in October.", Rationale: "A fall.",
+			Confidence: 0.9, Payload: map[string]any{"category": "Fall", "detail": "Tripped."}},
+	}}}
+	store := &fakeStore{}
+	p := &Processor{Store: store, Suggester: sg, Log: quiet}
+	c, err := p.Process(context.Background(), n, registrytest.Registry(registry.ModeShadow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sg.in.Types["CLINICAL_EVENT"]; ok {
+		t.Error("CLINICAL_EVENT offered for an assessment")
+	}
+	if _, ok := sg.in.Types["CREATE_GOAL"]; !ok {
+		t.Error("CREATE_GOAL not offered for an assessment")
+	}
+	if sg.in.Kind != "Support at Home assessment" || !sg.in.Form ||
+		!strings.Contains(sg.in.Text, "Primary Contact Name: [CONTACT_1] (daughter)") || // a known contact, not a [FAMILY_n] guess
+		!strings.Contains(sg.in.Text, "GP Name: Dr [CONTACT_2]") || strings.Contains(sg.in.Text, "Patel") || strings.Contains(sg.in.Text, "Susan") {
+		t.Errorf("input %q kind %q", sg.in.Text, sg.in.Kind)
+	}
+	if c.Written != 1 || c.Dropped != 2 {
+		t.Fatalf("counts %+v", c)
+	}
+	s := store.upserted[0]
+	if s.SourceObject != "HCP_Assessment__c" || !s.SourceVersion.Equal(modified) || s.RunID != RunID(n.ID, completed.UTC().Format(versionLayout)) {
+		t.Errorf("suggestion %+v", s)
+	}
+
+	// The same completion again (say after a restart): already handled, even
+	// though LastModifiedDate has moved on since.
+	n.LastModified = modified.Add(time.Hour)
+	sg2 := &counting{Suggester: sg}
+	p2 := &Processor{Store: store, Suggester: sg2, Log: quiet}
+	if c, err := p2.Process(context.Background(), n, registrytest.Registry(registry.ModeShadow)); err != nil || c.AlreadyThere != 1 || sg2.calls != 0 {
+		t.Errorf("rerun: %+v %v calls %d", c, err, sg2.calls)
+	}
+}
+
+// A reassessment may propose clinical events, and the model is told when the
+// previous assessment was.
+func TestProcessReassessment(t *testing.T) {
+	n := source.Record{Spec: source.AHAssessments, ID: "a0A000000000002AAA", ClientID: "001000000000001AAA",
+		AuthorID: "005000000000001AAA", Date: "2026-11-30", Version: t0, LastModified: t0, Previous: "2026-08-14",
+		ClientFirstName: "Edith", ClientLastName: "Carrow",
+		Text: "Recent Falls Details: Fell getting up from her armchair last week. No injuries."}
+	sg := &seeingInput{fixedSuggester: fixedSuggester{[]suggest.Proposal{
+		{ActionType: "CLINICAL_EVENT", Evidence: "Recent Falls Details: Fell getting up from her armchair last week.",
+			Rationale: "A fall.", Confidence: 0.9, Payload: map[string]any{"category": "Fall", "detail": "Fell from armchair."}},
+	}}}
+	store := &fakeStore{}
+	p := &Processor{Store: store, Suggester: sg, Log: quiet}
+	c, err := p.Process(context.Background(), n, registrytest.Registry(registry.ModeShadow))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := sg.in.Types["CLINICAL_EVENT"]; !ok || sg.in.Previous != "2026-08-14" {
+		t.Errorf("types %v previous %q", slices.Collect(maps.Keys(sg.in.Types)), sg.in.Previous)
+	}
+	if c.Written != 1 || store.upserted[0].ActionType != "CLINICAL_EVENT" {
+		t.Errorf("counts %+v", c)
 	}
 }

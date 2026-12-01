@@ -2,45 +2,48 @@ package pipeline
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
-	"octopus/internal/notes"
 	"octopus/internal/registry"
+	"octopus/internal/source"
 )
 
 // Checkpoints persists the poller's cursor.
 type Checkpoints interface {
-	Load() (notes.Cursor, bool, error)
-	Save(notes.Cursor) error
+	Load() (source.Cursor, bool, error)
+	Save(source.Cursor) error
 }
 
-// Poller finds new and changed notes and runs each through the Processor.
+// Poller finds new records of one source (new and changed notes, completed
+// assessments) and runs each through the Processor.
 type Poller struct {
+	Source      source.Spec
 	Store       Store
 	Processor   *Processor
 	Checkpoints Checkpoints
 	Interval    time.Duration
-	// Settle leaves the newest notes for the next cycle, so a note whose
-	// transaction commits a little after its LastModifiedDate isn't skipped.
+	// Settle leaves the newest records for the next cycle, so one whose
+	// transaction commits a little after its Version time isn't skipped.
 	Settle time.Duration
 	// StartFrom is where to begin when there's no saved checkpoint.
 	StartFrom time.Time
 	BatchSize int
-	// MaxAttempts is how many times a note is retried after non-transient
+	// MaxAttempts is how many times a record is retried after non-transient
 	// errors before it's skipped (and logged) so it can't block the queue.
 	MaxAttempts int
 	Log         *slog.Logger
 	Now         func() time.Time
 
-	attempts map[string]int // note id + version → failures
+	attempts map[string]int // record id + version → failures
 
 	mu          sync.Mutex
 	lastSuccess time.Time
 	lastError   string
-	cursor      notes.Cursor
+	cursor      source.Cursor
 }
 
 // Run polls until ctx is cancelled.
@@ -49,7 +52,7 @@ func (p *Poller) Run(ctx context.Context) error {
 	defer t.Stop()
 	for {
 		if err := p.Cycle(ctx); err != nil && ctx.Err() == nil {
-			p.Log.Error("poll cycle failed", "error", SafeError(err))
+			p.Log.Error("poll cycle failed", "source", p.Source.Object, "error", SafeError(err))
 		}
 		select {
 		case <-ctx.Done():
@@ -59,8 +62,8 @@ func (p *Poller) Run(ctx context.Context) error {
 	}
 }
 
-// Cycle processes every settled note after the checkpoint. It stops at the
-// first note that fails (without moving the checkpoint past it), so the next
+// Cycle processes every settled record after the checkpoint. It stops at the
+// first record that fails (without moving the checkpoint past it), so the next
 // cycle retries from there.
 func (p *Poller) Cycle(ctx context.Context) error {
 	err := p.cycle(ctx)
@@ -83,11 +86,11 @@ func (p *Poller) cycle(ctx context.Context) error {
 		return fmt.Errorf("load checkpoint: %w", err)
 	}
 	if !ok {
-		cursor = notes.Cursor{LastModified: p.StartFrom.UTC().Truncate(time.Second)}
+		cursor = source.Cursor{Version: p.StartFrom.UTC().Truncate(time.Second)}
 		if err := p.Checkpoints.Save(cursor); err != nil {
 			return fmt.Errorf("save checkpoint: %w", err)
 		}
-		p.Log.Info("no checkpoint; starting", "from", cursor.LastModified)
+		p.Log.Info("no checkpoint; starting", "source", p.Source.Object, "from", cursor.Version)
 	}
 	p.setCursor(cursor)
 	until := p.now().Add(-p.Settle).UTC().Truncate(time.Second)
@@ -96,7 +99,7 @@ func (p *Poller) cycle(ctx context.Context) error {
 	notesSeen := 0
 	defer func() {
 		if notesSeen > 0 {
-			p.Log.Info("poll cycle", "notes", notesSeen, "proposed", totals.Proposed, "dropped", totals.Dropped,
+			p.Log.Info("poll cycle", "source", p.Source.Object, "records", notesSeen, "proposed", totals.Proposed, "dropped", totals.Dropped,
 				"written", totals.Written, "already_there", totals.AlreadyThere, "superseded", totals.Superseded)
 		}
 	}()
@@ -104,9 +107,9 @@ func (p *Poller) cycle(ctx context.Context) error {
 	var reg registry.Registry // loaded once per cycle, when there's work
 
 	for {
-		batch, err := p.Store.NotesAfter(ctx, cursor, until, p.BatchSize)
+		batch, err := p.Store.RecordsAfter(ctx, p.Source, cursor, until, p.BatchSize)
 		if err != nil {
-			return fmt.Errorf("fetch notes: %w", err)
+			return fmt.Errorf("fetch %s: %w", p.Source.Object, err)
 		}
 		if len(batch) == 0 {
 			return nil
@@ -135,16 +138,16 @@ func (p *Poller) cycle(ctx context.Context) error {
 			c, err := p.Processor.Process(ctx, n, reg)
 			if err != nil {
 				if !p.giveUp(n, err) {
-					return fmt.Errorf("note %s: %w", n.ID, err)
+					return fmt.Errorf("%s %s: %w", p.Source.Object, n.ID, err)
 				}
 			} else {
 				delete(p.attempts, attemptKey(n))
 				addCounts(&totals, c)
 				if c.Skipped != "" {
-					p.Log.Debug("note skipped", "note_id", n.ID, "reason", c.Skipped)
+					p.Log.Debug("record skipped", "source", p.Source.Object, "record_id", n.ID, "reason", c.Skipped)
 				}
 			}
-			cursor = notes.Cursor{LastModified: n.LastModified, ID: n.ID}
+			cursor = source.Cursor{Version: n.Version, ID: n.ID}
 			if err := p.Checkpoints.Save(cursor); err != nil {
 				return fmt.Errorf("save checkpoint: %w", err)
 			}
@@ -156,8 +159,8 @@ func (p *Poller) cycle(ctx context.Context) error {
 	}
 }
 
-// addStaff sets each note's AuthorStaff, with one query per batch.
-func (p *Poller) addStaff(ctx context.Context, batch []notes.Note) error {
+// addStaff sets each record's AuthorStaff, with one query per batch.
+func (p *Poller) addStaff(ctx context.Context, batch []source.Record) error {
 	var users []string
 	seen := map[string]bool{}
 	for _, n := range batch {
@@ -179,10 +182,10 @@ func (p *Poller) addStaff(ctx context.Context, batch []notes.Note) error {
 	return nil
 }
 
-// giveUp records a failure and reports whether to skip the note now.
+// giveUp records a failure and reports whether to skip the record now.
 // Transient errors (network, limits, server errors, auth) never use up
-// attempts: they aren't the note's fault, and the note will be retried.
-func (p *Poller) giveUp(n notes.Note, err error) bool {
+// attempts: they aren't the record's fault, and it will be retried.
+func (p *Poller) giveUp(n source.Record, err error) bool {
 	if Transient(err) {
 		return false
 	}
@@ -192,11 +195,12 @@ func (p *Poller) giveUp(n notes.Note, err error) bool {
 		return false
 	}
 	delete(p.attempts, k)
-	p.Log.Error("note skipped after repeated failures", "note_id", n.ID, "attempts", p.MaxAttempts, "error", SafeError(err))
+	p.Log.Error("record skipped after repeated failures", "source", p.Source.Object, "record_id", n.ID,
+		"attempts", p.MaxAttempts, "error", SafeError(err))
 	return true
 }
 
-func attemptKey(n notes.Note) string { return n.ID + "|" + n.LastModified.String() }
+func attemptKey(n source.Record) string { return n.ID + "|" + n.Version.String() }
 
 func addCounts(t *Counts, c Counts) {
 	t.Proposed += c.Proposed
@@ -213,21 +217,60 @@ func (p *Poller) now() time.Time {
 	return time.Now()
 }
 
-func (p *Poller) setCursor(c notes.Cursor) {
+func (p *Poller) setCursor(c source.Cursor) {
 	p.mu.Lock()
 	p.cursor = c
 	p.mu.Unlock()
 }
 
-// Health is the poller's state for the health endpoint.
+// Health is a poller's state for the health endpoint.
 type Health struct {
-	LastSuccess time.Time    `json:"lastSuccess"`
-	LastError   string       `json:"lastError,omitempty"`
-	Checkpoint  notes.Cursor `json:"checkpoint"`
+	Source      string        `json:"source"`
+	LastSuccess time.Time     `json:"lastSuccess"`
+	LastError   string        `json:"lastError,omitempty"`
+	Checkpoint  source.Cursor `json:"checkpoint"`
 }
 
 func (p *Poller) Health() Health {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return Health{LastSuccess: p.lastSuccess, LastError: p.lastError, Checkpoint: p.cursor}
+	return Health{Source: p.Source.Object, LastSuccess: p.lastSuccess, LastError: p.lastError, Checkpoint: p.cursor}
+}
+
+// Pollers runs one poller per source, one after another, so only one
+// record is ever being processed (see fly.toml on running one machine).
+type Pollers []*Poller
+
+// Run polls every source each interval (the first poller's) until ctx is
+// cancelled.
+func (ps Pollers) Run(ctx context.Context) error {
+	if len(ps) == 0 {
+		return errors.New("no sources to poll")
+	}
+	t := time.NewTicker(ps[0].Interval)
+	defer t.Stop()
+	for {
+		for _, p := range ps {
+			if ctx.Err() != nil {
+				break
+			}
+			if err := p.Cycle(ctx); err != nil && ctx.Err() == nil {
+				p.Log.Error("poll cycle failed", "source", p.Source.Object, "error", SafeError(err))
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+// Health returns each poller's state.
+func (ps Pollers) Health() []Health {
+	out := make([]Health, len(ps))
+	for i, p := range ps {
+		out[i] = p.Health()
+	}
+	return out
 }

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>New Goal</label>
+    <protected>false</protected>
+    <values>
+        <field>Confidence_Threshold__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Dismiss_Requires_Note__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Escalate_On_Dismiss__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Expiry_Days__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Field_Map__c</field>
+        <value xsi:type="xsd:string">{
+  &quot;fields&quot;: {
+    &quot;goal&quot;:          { &quot;field&quot;: &quot;Goal__c&quot;, &quot;required&quot;: true },
+    &quot;relatedTo&quot;:     { &quot;field&quot;: &quot;Related_To__c&quot; },
+    &quot;planToAchieve&quot;: { &quot;field&quot;: &quot;Plan_to_Achieve__c&quot; },
+    &quot;barriers&quot;:      { &quot;field&quot;: &quot;Identified_Barriers_or_Concerns__c&quot; },
+    &quot;targetDate&quot;:    { &quot;field&quot;: &quot;Target_Date__c&quot; },
+    &quot;reviewDate&quot;:    { &quot;field&quot;: &quot;Review_Date__c&quot; },
+    &quot;reablement&quot;:    { &quot;field&quot;: &quot;Reablement_Goal__c&quot; },
+    &quot;dateAdded&quot;:     { &quot;field&quot;: &quot;Date_Added__c&quot; },
+    &quot;addedBy&quot;:       { &quot;field&quot;: &quot;Added_By__c&quot; }
+  },
+  &quot;clientField&quot;: &quot;Client_Name__c&quot;,
+  &quot;defaults&quot;: { &quot;Status__c&quot;: &quot;Working Towards&quot; }
+}</value>
+    </values>
+    <values>
+        <field>Mode__c</field>
+        <value xsi:type="xsd:string">Shadow</value>
+    </values>
+    <values>
+        <field>Operation__c</field>
+        <value xsi:type="xsd:string">Create</value>
+    </values>
+    <values>
+        <field>Target_Object__c</field>
+        <value xsi:type="xsd:string">Goals__c</value>
+    </values>
+</CustomMetadata>

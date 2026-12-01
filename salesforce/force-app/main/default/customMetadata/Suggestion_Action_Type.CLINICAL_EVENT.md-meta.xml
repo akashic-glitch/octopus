@@ -39,6 +39,10 @@
         <value xsi:type="xsd:string">Create</value>
     </values>
     <values>
+        <field>Sources__c</field>
+        <value xsi:type="xsd:string">maica_cc__Participant_Note__c, Assessment__c:reassessment, HCP_Assessment__c:reassessment</value>
+    </values>
+    <values>
         <field>Target_Object__c</field>
         <value xsi:type="xsd:string">Clinicial_Indicator__c</value>
     </values>

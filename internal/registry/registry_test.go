@@ -143,3 +143,61 @@ func TestSourceRegistryMatchesObjects(t *testing.T) {
 		t.Errorf("CLINICAL_EVENT %+v", ce)
 	}
 }
+
+func TestSourcesFromRegistry(t *testing.T) {
+	reg := registrytest.Registry(registry.ModeShadow)
+	if len(reg) != 5 {
+		t.Fatalf("loaded %d types", len(reg))
+	}
+	notes := reg.For("maica_cc__Participant_Note__c", false)
+	ah := reg.For("Assessment__c", false)
+	if _, ok := notes["CLINICAL_EVENT"]; !ok {
+		t.Error("CLINICAL_EVENT not offered for session notes")
+	}
+	if _, ok := ah["CLINICAL_EVENT"]; ok {
+		t.Error("CLINICAL_EVENT offered for a first assessment")
+	}
+	for _, obj := range []string{"Assessment__c", "HCP_Assessment__c"} {
+		if _, ok := reg.For(obj, true)["CLINICAL_EVENT"]; !ok {
+			t.Errorf("CLINICAL_EVENT not offered for a reassessment (%s)", obj)
+		}
+	}
+	for _, k := range []string{"CREATE_RISK", "UPDATE_RISK", "CREATE_GOAL", "UPDATE_GOAL"} {
+		if _, ok := ah[k]; !ok {
+			t.Errorf("%s not offered for assessments", k)
+		}
+	}
+	goal := reg["CREATE_GOAL"]
+	if !registry.IsOwned("addedBy") || goal.FieldMap.Fields["addedBy"].Field != "Added_By__c" || goal.FieldMap.Defaults["Status__c"] != "Working Towards" {
+		t.Errorf("CREATE_GOAL %+v", goal.FieldMap)
+	}
+}
+
+func TestSourcesQualifier(t *testing.T) {
+	src := "maica_cc__Participant_Note__c, Assessment__c : Reassessment, HCP_Assessment__c:later"
+	reg, problems := registry.Build([]registry.Row{{DeveloperName: "X", Target_Object__c: "Risk__c", Operation__c: "Create",
+		Mode__c: registry.ModeShadow, Sources__c: &src, Field_Map__c: `{"fields":{"details":{"field":"Risk_Details__c"}}}`}},
+		map[string]salesforce.ObjectDescribe{"Risk__c": {Name: "Risk__c", Fields: []salesforce.FieldDescribe{
+			{Name: "Risk_Details__c", Type: "textarea", Length: 1000}}}})
+	x := reg["X"]
+	if x == nil {
+		t.Fatalf("not loaded: %v", problems)
+	}
+	if len(problems) != 1 || !strings.Contains(problems[0], "HCP_Assessment__c:later") {
+		t.Errorf("problems %v", problems)
+	}
+	for _, c := range []struct {
+		object       string
+		reassessment bool
+		want         bool
+	}{
+		{"maica_cc__Participant_Note__c", false, true},
+		{"Assessment__c", false, false},
+		{"Assessment__c", true, true},
+		{"HCP_Assessment__c", true, false}, // unknown qualifier: not offered at all
+	} {
+		if got := x.AppliesTo(c.object, c.reassessment); got != c.want {
+			t.Errorf("AppliesTo(%s, %v) = %v", c.object, c.reassessment, got)
+		}
+	}
+}

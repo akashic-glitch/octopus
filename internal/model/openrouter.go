@@ -27,6 +27,10 @@ type OpenRouter struct {
 	APIKey    string   // never logged
 	ModelName string   // a pinned slug, e.g. anthropic/claude-sonnet-5.5
 	Providers []string // optional: only these providers (provider.only)
+	// ReasoningEffort is sent as reasoning.effort (e.g. low, medium, high)
+	// when set; otherwise the model's default applies, which for some is
+	// long enough to time out.
+	ReasoningEffort string
 }
 
 var _ Client = (*OpenRouter)(nil)
@@ -68,6 +72,9 @@ func (o *OpenRouter) Complete(ctx context.Context, req Request) (Response, error
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
+		if ctx.Err() != nil { // the deadline passed while the model was still answering
+			return Response{}, ctx.Err()
+		}
 		return Response{}, &Error{Status: resp.StatusCode, Kind: "read_body", Retryable: true}
 	}
 	return parseResponse(resp.StatusCode, raw)
@@ -96,6 +103,9 @@ func (o *OpenRouter) body(req Request) map[string]any {
 	}
 	if req.MaxTokens > 0 {
 		b["max_output_tokens"] = req.MaxTokens
+	}
+	if o.ReasoningEffort != "" {
+		b["reasoning"] = map[string]any{"effort": o.ReasoningEffort}
 	}
 	return b
 }

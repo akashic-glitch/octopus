@@ -25,7 +25,8 @@ primary_region = 'syd'
 [build]
 
 [env]
-  CHECKPOINT_PATH = '/data/checkpoint.json'
+  CHECKPOINT_DIR = '/data' # one checkpoint file per source
+  SOURCES = 'notes'
   POLL_INTERVAL = '90s'
   ORG_TIMEZONE = 'Australia/Sydney'
   ALLOW_LIVE = 'false' # everything stays Shadow until an action type is approved for Live

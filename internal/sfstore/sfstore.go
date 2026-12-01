@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"octopus/internal/notes"
 	"octopus/internal/pipeline"
 	"octopus/internal/registry"
 	"octopus/internal/salesforce"
+	"octopus/internal/source"
 )
 
 const (
@@ -30,6 +30,8 @@ type Store struct {
 	// TZ is the org's time zone, used to date a note by its creation time
 	// when it has no appointment date.
 	TZ *time.Location
+
+	describes describeCache // assessment objects
 }
 
 var _ pipeline.Store = (*Store)(nil)
@@ -58,36 +60,58 @@ const noteFields = "Id, Name, maica_cc__Notes__c, maica_cc__Contact__r.AccountId
 	"maica_cc__Contact__r.LastName, CreatedById, CreatedBy.FirstName, CreatedBy.LastName, CreatedDate, " +
 	"LastModifiedDate, Appointment_Date__c"
 
-func (s *Store) NotesAfter(ctx context.Context, after notes.Cursor, until time.Time, limit int) ([]notes.Note, error) {
+// RecordsAfter returns a source's records after the cursor: notes by
+// LastModifiedDate, assessments by Completed_At__c (so edits after
+// completion don't bring one back).
+func (s *Store) RecordsAfter(ctx context.Context, src source.Spec, after source.Cursor, until time.Time, limit int) ([]source.Record, error) {
+	if src.Object == source.Notes.Object {
+		return s.notesAfter(ctx, after, until, limit)
+	}
+	return s.assessmentsAfter(ctx, src, after, until, limit)
+}
+
+// ClientRecords returns up to limit of a client's records of one source,
+// newest first, or only the record with id if it's given. Assessments of
+// any status are included. The pipeline doesn't use it: it's for the
+// preview command.
+func (s *Store) ClientRecords(ctx context.Context, src source.Spec, clientID, id string, limit int) ([]source.Record, error) {
+	if src.Object == source.Notes.Object {
+		return s.clientNotes(ctx, clientID, id, limit)
+	}
+	where := "Client_Name__c = " + salesforce.Quote(clientID)
+	if id != "" {
+		where += " AND Id = " + salesforce.Quote(id)
+	}
+	return s.queryAssessments(ctx, src, where, "CreatedDate DESC, Id DESC", limit)
+}
+
+func (s *Store) notesAfter(ctx context.Context, after source.Cursor, until time.Time, limit int) ([]source.Record, error) {
 	// System timestamps have whole-second precision, so the cursor compares
 	// exactly. The Id tie-break pages through notes saved in the same second.
-	ts := after.LastModified.UTC().Format(soqlDateTime)
+	ts := after.Version.UTC().Format(soqlDateTime)
 	from := "LastModifiedDate >= " + ts // fresh start: no note processed at ts yet
 	if after.ID != "" {
 		from = fmt.Sprintf("(LastModifiedDate > %s OR (LastModifiedDate = %s AND Id > %s))", ts, ts, salesforce.Quote(after.ID))
 	}
 	return s.queryNotes(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s AND LastModifiedDate <= %s "+
-		"ORDER BY LastModifiedDate, Id LIMIT %d", noteFields, notes.Object, from, until.UTC().Format(soqlDateTime), limit))
+		"ORDER BY LastModifiedDate, Id LIMIT %d", noteFields, source.Notes.Object, from, until.UTC().Format(soqlDateTime), limit))
 }
 
-// ClientNotes returns up to limit of a client's session notes, newest
-// first, or only the note with noteID if it's given. The pipeline doesn't
-// use it: it's for the preview command.
-func (s *Store) ClientNotes(ctx context.Context, clientID, noteID string, limit int) ([]notes.Note, error) {
+func (s *Store) clientNotes(ctx context.Context, clientID, noteID string, limit int) ([]source.Record, error) {
 	where := "maica_cc__Contact__r.AccountId = " + salesforce.Quote(clientID)
 	if noteID != "" {
 		where += " AND Id = " + salesforce.Quote(noteID)
 	}
 	return s.queryNotes(ctx, fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY CreatedDate DESC, Id DESC LIMIT %d",
-		noteFields, notes.Object, where, limit))
+		noteFields, source.Notes.Object, where, limit))
 }
 
-func (s *Store) queryNotes(ctx context.Context, soql string) ([]notes.Note, error) {
+func (s *Store) queryNotes(ctx context.Context, soql string) ([]source.Record, error) {
 	rows, err := salesforce.Query[noteRow](ctx, s.Client, soql)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]notes.Note, 0, len(rows))
+	out := make([]source.Record, 0, len(rows))
 	for _, r := range rows {
 		n, err := s.toNote(r)
 		if err != nil {
@@ -127,14 +151,14 @@ func (s *Store) FindClients(ctx context.Context, idOrName string) ([]Client, err
 	return salesforce.Query[Client](ctx, s.Client, fmt.Sprintf(q, "Name LIKE "+salesforce.QuoteLike(idOrName)))
 }
 
-func (s *Store) toNote(r noteRow) (notes.Note, error) {
+func (s *Store) toNote(r noteRow) (source.Record, error) {
 	lm, err := time.Parse(sfDateTime, r.LastModifiedDate)
 	if err != nil {
-		return notes.Note{}, fmt.Errorf("bad LastModifiedDate")
+		return source.Record{}, fmt.Errorf("bad LastModifiedDate")
 	}
-	n := notes.Note{ID: r.ID, Name: r.Name, AuthorID: r.CreatedByID, LastModified: lm}
+	n := source.Record{Spec: source.Notes, ID: r.ID, Name: r.Name, AuthorID: r.CreatedByID, Version: lm, LastModified: lm}
 	if r.Notes != nil {
-		n.Text = notes.PlainText(*r.Notes)
+		n.Text = source.PlainText(*r.Notes)
 	}
 	if r.Contact != nil {
 		n.ClientID = deref(r.Contact.AccountID)
@@ -208,9 +232,9 @@ func (s *Store) StaffByUser(ctx context.Context, userIDs []string) (map[string]s
 // pseudonymised before a model sees them, and there's no limit on their
 // length (the privacy officer's concern is names, not volume; see CLAUDE.md).
 //
-// A risk's fields are labelled with the payload keys of the Risk__c field
-// maps (CREATE_RISK, UPDATE_RISK), so the model can tell which key holds
-// which text.
+// Fields are labelled with the payload keys of the field maps (CREATE_RISK
+// and UPDATE_RISK, CREATE_GOAL and UPDATE_GOAL), so the model can tell which
+// key holds which text.
 func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.ContextRecord, error) {
 	client := salesforce.Quote(clientID)
 	risks, err := salesforce.Query[struct {
@@ -231,15 +255,38 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 		return nil, fmt.Errorf("risks: %w", err)
 	}
 	goals, err := salesforce.Query[struct {
-		ID     string  `json:"Id"`
-		Goal   *string `json:"Goal__c"`
-		Status *string `json:"Status__c"`
-	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Goal__c, Status__c FROM Goals__c "+
+		ID            string  `json:"Id"`
+		Goal          *string `json:"Goal__c"`
+		Status        *string `json:"Status__c"`
+		Progress      *string `json:"Progress__c"`
+		RelatedTo     *string `json:"Related_To__c"`
+		PlanToAchieve *string `json:"Plan_to_Achieve__c"`
+		Barriers      *string `json:"Identified_Barriers_or_Concerns__c"`
+		TargetDate    *string `json:"Target_Date__c"`
+		ReviewDate    *string `json:"Review_Date__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Goal__c, Status__c, Progress__c, Related_To__c, Plan_to_Achieve__c, "+
+		"Identified_Barriers_or_Concerns__c, Target_Date__c, Review_Date__c FROM Goals__c "+
 		"WHERE Client_Name__c = %s AND Status__c != 'Achieved' ORDER BY CreatedDate DESC", client))
 	if err != nil {
 		return nil, fmt.Errorf("goals: %w", err)
 	}
-	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals))
+	// Clinical events from the past year, so a model can tell when a
+	// record reports one already on file. Unlike risks and goals they pile
+	// up for as long as a client is with us, and one from years ago isn't
+	// what a new record repeats.
+	since := time.Now().In(s.TZ).AddDate(0, -eventMonths, 0).Format(time.DateOnly)
+	events, err := salesforce.Query[struct {
+		ID       string  `json:"Id"`
+		Category *string `json:"Category__c"`
+		Date     *string `json:"Date_Reported__c"`
+		Detail   *string `json:"Detail__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Category__c, Date_Reported__c, Detail__c FROM Clinicial_Indicator__c "+
+		"WHERE Client_Name__c = %s AND (Date_Reported__c >= %s OR (Date_Reported__c = null AND CreatedDate >= LAST_N_MONTHS:%d)) "+
+		"ORDER BY Date_Reported__c DESC NULLS FIRST, CreatedDate DESC", client, since, eventMonths))
+	if err != nil {
+		return nil, fmt.Errorf("clinical events: %w", err)
+	}
+	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals)+len(events))
 	for _, r := range risks {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Risk: %s (status: %s)", strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))
@@ -258,11 +305,35 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 		out = append(out, pipeline.ContextRecord{ID: r.ID, Object: "Risk__c", Summary: b.String()})
 	}
 	for _, g := range goals {
-		out = append(out, pipeline.ContextRecord{ID: g.ID, Object: "Goals__c", Summary: fmt.Sprintf("Goal: %s (status: %s)",
-			orNone(g.Goal), orNone(g.Status))})
+		var b strings.Builder
+		fmt.Fprintf(&b, "Goal (status: %s)", orNone(g.Status))
+		for _, f := range []struct {
+			key string
+			val *string
+		}{
+			{"goal", g.Goal}, {"status", g.Status}, {"progress", g.Progress}, {"relatedTo", g.RelatedTo},
+			{"planToAchieve", g.PlanToAchieve}, {"barriers", g.Barriers}, {"targetDate", g.TargetDate},
+			{"reviewDate", g.ReviewDate},
+		} {
+			if v := strings.TrimSpace(deref(f.val)); v != "" {
+				fmt.Fprintf(&b, "\n%s: %s", f.key, v)
+			}
+		}
+		out = append(out, pipeline.ContextRecord{ID: g.ID, Object: "Goals__c", Summary: b.String()})
+	}
+	for _, e := range events {
+		var b strings.Builder
+		fmt.Fprintf(&b, "Clinical event: %s (date: %s)", orNone(e.Category), orNone(e.Date))
+		if v := strings.TrimSpace(deref(e.Detail)); v != "" {
+			fmt.Fprintf(&b, "\ndetail: %s", v)
+		}
+		out = append(out, pipeline.ContextRecord{ID: e.ID, Object: "Clinicial_Indicator__c", Summary: b.String()})
 	}
 	return out, nil
 }
+
+// eventMonths is how far back the client context's clinical events go.
+const eventMonths = 12
 
 func orNone(s *string) string {
 	if s == nil || strings.TrimSpace(*s) == "" {
@@ -278,13 +349,14 @@ type suggestionRow struct {
 	TargetID      *string `json:"Target_Record_Id__c"`
 	Status        string  `json:"Status__c"`
 	SourceVersion *string `json:"Source_Version__c"`
+	RunID         *string `json:"Run_Id__c"`
 	Evidence      *string `json:"Evidence_Quote__c"`
 	Payload       *string `json:"Proposed_Payload__c"`
 }
 
 func (s *Store) Suggestions(ctx context.Context, sourceID string) ([]pipeline.Existing, error) {
 	soql := "SELECT Id, Idempotency_Key__c, Action_Type__c, Target_Record_Id__c, Status__c, Source_Version__c, " +
-		"Evidence_Quote__c, Proposed_Payload__c " +
+		"Run_Id__c, Evidence_Quote__c, Proposed_Payload__c " +
 		"FROM Suggestion__c WHERE Source_Record_Id__c = " + salesforce.Quote(sourceID)
 	rows, err := salesforce.Query[suggestionRow](ctx, s.Client, soql)
 	if err != nil {
@@ -292,7 +364,7 @@ func (s *Store) Suggestions(ctx context.Context, sourceID string) ([]pipeline.Ex
 	}
 	out := make([]pipeline.Existing, 0, len(rows))
 	for _, r := range rows {
-		e := pipeline.Existing{ID: r.ID, Key: r.Key, ActionType: r.ActionType, Status: r.Status}
+		e := pipeline.Existing{ID: r.ID, Key: r.Key, ActionType: r.ActionType, Status: r.Status, RunID: deref(r.RunID)}
 		if r.TargetID != nil {
 			e.TargetID = *r.TargetID
 		}

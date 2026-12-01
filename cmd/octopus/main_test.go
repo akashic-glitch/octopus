@@ -10,7 +10,7 @@ import (
 )
 
 func TestHealth(t *testing.T) {
-	p := &pipeline.Poller{}
+	p := pipeline.Pollers{&pipeline.Poller{}, &pipeline.Poller{}}
 	get := func(started time.Time) int {
 		rec := httptest.NewRecorder()
 		healthHandler(p, time.Minute, started).ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))

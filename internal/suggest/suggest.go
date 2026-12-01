@@ -14,8 +14,16 @@ import (
 // note's author, [FAMILY_n] family, [ID_n] numbers and emails). It's still
 // health information.
 type Input struct {
-	Text  string
-	Types registry.Registry // only the types Octopus may propose (Shadow or Live)
+	Text string
+	// Kind is what the source record is, e.g. "session note" or "allied
+	// health assessment". Form records are "Label: value" fields separated
+	// by blank lines, and evidence must come from within one field.
+	Kind string
+	Form bool
+	// Previous is the date of the client's previous assessment of the same
+	// kind, when the record is a reassessment.
+	Previous string
+	Types    registry.Registry // only the types Octopus may propose (Shadow or Live)
 	// Context is the client's existing records, so a suggester can propose
 	// updates to them and avoid proposing what's already recorded. Empty
 	// unless the pipeline is set to load it.

@@ -1,8 +1,25 @@
 # Octopus
 
-Reads new and changed session notes (`maica_cc__Participant_Note__c`) in
-Salesforce and proposes follow-up records as `Suggestion__c`. See CLAUDE.md
-for the principles and design.
+Reads practitioner records in Salesforce and proposes follow-up records as
+`Suggestion__c`. See CLAUDE.md for the principles and design.
+
+Sources (`SOURCES`, default `notes`):
+
+| Alias | Object | Read when |
+|---|---|---|
+| `notes` | `maica_cc__Participant_Note__c` (session notes) | created or changed (LastModifiedDate) |
+| `ah` | `Assessment__c` (AH assessments) | completed: `Completed_At__c` is set by a flow when Status becomes Complete |
+| `sah` | `HCP_Assessment__c` (SAH assessments) | completed, as above |
+
+An assessment is read once when it's completed; later edits don't bring it
+back, completing it again does. It's sent as a form: each filled-in field as
+"Label: value" (labels shared by several fields, like "Details", are built
+from the API name; formula, lookup, phone and email fields aren't sent), and
+evidence must come from one field. Each action type can be limited to some
+sources (`Sources__c` on the registry). `CLINICAL_EVENT` is for notes and
+reassessments (`Assessment__c:reassessment`): a client's first assessment
+restates their history, so it gets none, and a reassessment is sent with the
+previous assessment's date so the model proposes only events since then.
 
 Current stage: a **rules-based dummy suggester** (`internal/suggest/rules.go`)
 that proposes `CREATE_RISK` when a note mentions a fall, and `CLINICAL_EVENT`
@@ -13,8 +30,11 @@ Mode is Live.
 
 The model suggester (`internal/model`) can run through **OpenRouter**
 (`SUGGESTER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` = a pinned
-slug, optional `OPENROUTER_PROVIDERS`, and `MODEL_MAX_TOKENS`, default 16384, which
-includes any thinking), until a model hosted in Australia is
+slug, optional `OPENROUTER_PROVIDERS`, `MODEL_MAX_TOKENS`, default 16384, which
+includes any thinking, and `MODEL_REASONING_EFFORT`, default `low`: left to its
+default, Gemini Flash thought for nearly two minutes and ~16,000 tokens on one
+assessment, past the 90-second timeout, and gave the same answer that `low`
+gave in five seconds), until a model hosted in Australia is
 chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
 Config refuses it with `ALLOW_LIVE`. Each request
 asks for zero data retention, no data collection, `store: false`, and only
@@ -45,13 +65,13 @@ How a note version is handled (`pipeline.Process`):
 | `cmd/octopus` | wiring, health endpoint (`GET /healthz`) |
 | `internal/config` | settings from env |
 | `internal/salesforce` | REST client (copied from vc-server) + client-credentials token source, sObject Collections, describe |
-| `internal/sfstore` | the Salesforce queries and writes the pipeline needs |
-| `internal/pipeline` | poller (checkpoint, retries) and per-note processing (validate, upsert, supersede) |
+| `internal/sfstore` | the Salesforce queries and writes the pipeline needs; `assessments.go` renders an assessment as a form |
+| `internal/pipeline` | one poller per source (checkpoint, retries) and per-record processing (validate, upsert, supersede) |
 | `internal/registry` | `Suggestion_Action_Type__mdt` + describe; payload validation mirroring `SuggestionService.apply` |
 | `internal/suggest` | `Suggester` interface and the dummy rules |
 | `internal/pseudo` | names and identifiers to tokens and back; evidence mapped back by position |
 | `internal/model` | model suggester: schema and prompt from the registry, provider-neutral `Client`; `modeltest` has a fake |
-| `internal/notes` | note model, rich text → plain text, verbatim evidence check |
+| `internal/source` | the sources and the `Record` each becomes, rich text → plain text, verbatim evidence checks |
 | `internal/checkpoint` | cursor persisted to a file (Fly volume) |
 
 ## Settings
@@ -62,17 +82,18 @@ How a note version is handled (`pipeline.Process`):
 | `SF_CLIENT_ID`, `SF_CLIENT_SECRET` | required | External Client App consumer key/secret |
 | `SF_API_VERSION` | `v64.0` | |
 | `POLL_INTERVAL` | `90s` | |
-| `SETTLE_DELAY` | `60s` | notes newer than this wait for the next cycle |
-| `BATCH_SIZE` | `200` | notes per query |
-| `MAX_ATTEMPTS` | `5` | non-transient failures before a note is skipped (logged) |
-| `CHECKPOINT_PATH` | `/data/checkpoint.json` | |
+| `SETTLE_DELAY` | `60s` | records newer than this wait for the next cycle |
+| `BATCH_SIZE` | `200` | records per query |
+| `MAX_ATTEMPTS` | `5` | non-transient failures before a record is skipped (logged) |
+| `SOURCES` | `notes` | comma-separated: `notes`, `ah`, `sah` |
+| `CHECKPOINT_DIR` | `/data` | one `<object>.json` checkpoint per source (replaces `CHECKPOINT_PATH`) |
 | `START_FROM` | now | RFC 3339; only used when there's no checkpoint |
 | `ALLOW_LIVE` | `false` | |
 | `ORG_TIMEZONE` | `Australia/Sydney` | dates a note by CreatedDate when it has no appointment date |
 | `HTTP_ADDR` | `:8080` | |
 | `LOG_LEVEL` | `info` | |
 
-## Salesforce setup (not done yet)
+## Salesforce setup
 
 1. External Client App with OAuth, **client credentials flow** enabled, run-as
    a dedicated integration user.
@@ -86,13 +107,18 @@ How a note version is handled (`pipeline.Process`):
      Clinicial_Indicator__c), plus `Risk_Status__c`. The describe call only returns fields the user can
      see, and Octopus won't load a type whose fields it can't check.
    - Create/Edit on `Suggestion__c` (no edit on any target object).
+3. For assessments: the `Octopus_Sources` permission set (in source), read on
+   both assessment objects and every custom field on them, plus Goals__c's
+   fields. Regenerate it with `scripts/gen-sources-permset.py <org>` after
+   fields are added (a field the user can't read is silently not sent), then
+   deploy it and assign it to the integration user.
 
 ## Run locally
 
 ```sh
 go test ./...
 SF_LOGIN_URL=https://<my-domain>.my.salesforce.com SF_CLIENT_ID=... SF_CLIENT_SECRET=... \
-  CHECKPOINT_PATH=./data/checkpoint.json go run ./cmd/octopus
+  CHECKPOINT_DIR=./data SOURCES=notes,ah,sah go run ./cmd/octopus
 ```
 
 Deploying: see the comments at the top of `fly.toml`.
@@ -101,17 +127,19 @@ Deploying: see the comments at the top of `fly.toml`.
 
 ```sh
 set -a; . ./.env.sandbox; set +a
-go run ./cmd/octopus preview "Edith Carrow"            # newest note
-go run ./cmd/octopus preview --all 0019r00001KAs1ZAAT  # every note, by Account Id
-go run ./cmd/octopus preview --note <note Id> --user-only "Edith Carrow"
+go run ./cmd/octopus preview "Edith Carrow"              # newest note
+go run ./cmd/octopus preview --source ah "Edith Carrow"  # newest AH assessment (sah for SAH)
+go run ./cmd/octopus preview --all 0019r00001KAs1ZAAT    # every note, by Account Id
+go run ./cmd/octopus preview --record <Id> --user-only "Edith Carrow"
 ```
 
 Prints the system prompt and user message a model would be sent for a
-client's session note: the pseudonymised note and the client's records, built
-by the same code as a real run. No model is called and nothing is written.
+client's note or assessment: the pseudonymised record and the client's
+records, built by the same code as a real run. Assessments of any status are
+shown (a real run reads one only once it's Complete). No model is called and nothing is written.
 A name matching several clients lists them; use the Id. The output is health
 information (pseudonymised, but with the client's records): handle it like
 the notes themselves.
 
-`scripts/seed-notes.sh <sandbox alias>` creates synthetic clients and notes
-to try it on.
+`scripts/seed-notes.sh <sandbox alias>` creates synthetic clients, notes and
+assessments to try it on.

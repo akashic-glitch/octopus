@@ -6,8 +6,8 @@ import (
 	"context"
 	"time"
 
-	"octopus/internal/notes"
 	"octopus/internal/registry"
+	"octopus/internal/source"
 )
 
 // Suggestion__c.Status__c values Octopus sets.
@@ -46,6 +46,7 @@ type Existing struct {
 	TargetID      string
 	Status        string
 	SourceVersion time.Time
+	RunID         string // Run_Id__c: which source version produced it
 	Evidence      string // Evidence_Quote__c
 	Payload       string // Proposed_Payload__c, as stored (JSON)
 }
@@ -60,9 +61,9 @@ type ContextRecord struct {
 
 // Store is everything the pipeline reads from and writes to Salesforce.
 type Store interface {
-	// NotesAfter returns up to limit notes after the cursor and modified no
-	// later than until, in (LastModifiedDate, Id) order.
-	NotesAfter(ctx context.Context, after notes.Cursor, until time.Time, limit int) ([]notes.Note, error)
+	// RecordsAfter returns up to limit records of one source after the
+	// cursor and with a Version no later than until, in (Version, Id) order.
+	RecordsAfter(ctx context.Context, src source.Spec, after source.Cursor, until time.Time, limit int) ([]source.Record, error)
 	// Registry loads the action types Octopus may propose. Problems describe
 	// misconfigured entries (metadata only, safe to log).
 	Registry(ctx context.Context) (reg registry.Registry, problems []string, err error)

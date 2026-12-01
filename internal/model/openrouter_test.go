@@ -67,6 +67,16 @@ func TestOpenRouterRequestAndOutput(t *testing.T) {
 		p["only"].([]any)[0] != "amazon-bedrock" {
 		t.Errorf("provider %v", p)
 	}
+	if _, ok := seen["reasoning"]; ok {
+		t.Errorf("reasoning sent unasked: %v", seen["reasoning"])
+	}
+	o.ReasoningEffort = "low"
+	if _, err := o.Complete(context.Background(), Request{System: "sys", User: "note", Schema: schema}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := seen["reasoning"].(map[string]any); r["effort"] != "low" {
+		t.Errorf("reasoning %v", seen["reasoning"])
+	}
 	if o.Model() != "openrouter:vendor/model-1" {
 		t.Errorf("model %q", o.Model())
 	}

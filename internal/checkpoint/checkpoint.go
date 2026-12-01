@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"octopus/internal/notes"
+	"octopus/internal/source"
 )
 
 // File stores the cursor as JSON in a file (on a Fly volume in production).
@@ -18,7 +18,7 @@ type File struct {
 }
 
 // Load returns the saved cursor, or ok=false if none has been saved yet.
-func (f File) Load() (c notes.Cursor, ok bool, err error) {
+func (f File) Load() (c source.Cursor, ok bool, err error) {
 	raw, err := os.ReadFile(f.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, false, nil
@@ -34,7 +34,7 @@ func (f File) Load() (c notes.Cursor, ok bool, err error) {
 
 // Save writes the cursor atomically: a crash leaves the old or the new
 // cursor, never a partial file.
-func (f File) Save(c notes.Cursor) error {
+func (f File) Save(c source.Cursor) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return err

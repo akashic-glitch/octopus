@@ -7,30 +7,30 @@ import (
 	"testing"
 	"time"
 
-	"octopus/internal/notes"
 	"octopus/internal/pipeline"
 	"octopus/internal/registry"
 	"octopus/internal/registry/registrytest"
 	"octopus/internal/sfstore"
+	"octopus/internal/source"
 )
 
 type fakePreviewStore struct {
 	clients []sfstore.Client
-	notes   []notes.Note
+	notes   []source.Record
 	writes  int
-	asked   struct{ client, note string }
+	asked   struct{ client, note, source string }
 }
 
 func (f *fakePreviewStore) FindClients(context.Context, string) ([]sfstore.Client, error) {
 	return f.clients, nil
 }
 
-func (f *fakePreviewStore) ClientNotes(_ context.Context, clientID, noteID string, limit int) ([]notes.Note, error) {
-	f.asked.client, f.asked.note = clientID, noteID
+func (f *fakePreviewStore) ClientRecords(_ context.Context, src source.Spec, clientID, id string, limit int) ([]source.Record, error) {
+	f.asked.client, f.asked.note, f.asked.source = clientID, id, src.Object
 	return f.notes[:min(limit, len(f.notes))], nil
 }
 
-func (f *fakePreviewStore) NotesAfter(context.Context, notes.Cursor, time.Time, int) ([]notes.Note, error) {
+func (f *fakePreviewStore) RecordsAfter(context.Context, source.Spec, source.Cursor, time.Time, int) ([]source.Record, error) {
 	return nil, errors.New("not used")
 }
 
@@ -57,8 +57,8 @@ func (f *fakePreviewStore) Upsert(context.Context, []pipeline.Suggestion) error 
 }
 func (f *fakePreviewStore) Supersede(context.Context, []string) error { f.writes++; return nil }
 
-func previewNote(id, text string) notes.Note {
-	return notes.Note{ID: id, Name: "CN-" + id, Text: text, ClientID: "001000000000001AAA",
+func previewNote(id, text string) source.Record {
+	return source.Record{Spec: source.Notes, ID: id, Name: "CN-" + id, Text: text, ClientID: "001000000000001AAA",
 		ClientFirstName: "Edith", ClientLastName: "Carrow", AuthorID: "005A", AuthorFirstName: "Dana",
 		AuthorLastName: "Lee", Date: "2026-11-30", LastModified: time.Now()}
 }
@@ -73,7 +73,7 @@ func runPreviewTest(t *testing.T, store *fakePreviewStore, args ...string) (stri
 func TestPreview(t *testing.T) {
 	store := &fakePreviewStore{
 		clients: []sfstore.Client{{ID: "001000000000001AAA", Name: "Edith Carrow"}},
-		notes: []notes.Note{
+		notes: []source.Record{
 			previewNote("a3n2", "Edith Carrow fell again. Dana Lee rang 0412 345 678."),
 			previewNote("a3n1", "Edith slipped in the bathroom."),
 		},
@@ -84,10 +84,10 @@ func TestPreview(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Client: Edith Carrow (001000000000001AAA)",
-		"######## Note CN-a3n2 (a3n2), dated 2026-11-30",
+		"######## Session note CN-a3n2 (a3n2), dated 2026-11-30",
 		"=== SYSTEM PROMPT\n", "UPDATE_RISK", // offered: the client has a risk
 		"=== USER MESSAGE\n", "R1 (Risk__c):\n  Risk: Falls (status: Current)\n  controlMeasures: [CLIENT] uses her walker.",
-		"<note>\n[CLIENT] fell again. [STAFF_1] rang [ID_1].\n</note>",
+		"The session note:\n<record>\n[CLIENT] fell again. [STAFF_1] rang [ID_1].\n</record>",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -117,8 +117,8 @@ func TestPreview(t *testing.T) {
 	}
 
 	// A note a real run would skip says so.
-	store.notes = []notes.Note{previewNote("a3n3", "  ")}
-	if out, err = runPreviewTest(t, store, "Edith"); err != nil || !strings.Contains(out, "would skip this note (empty)") {
+	store.notes = []source.Record{previewNote("a3n3", "  ")}
+	if out, err = runPreviewTest(t, store, "Edith"); err != nil || !strings.Contains(out, "would skip this record (empty)") {
 		t.Errorf("skipped note: %v\n%s", err, out)
 	}
 }
@@ -139,5 +139,34 @@ func TestPreviewClientLookup(t *testing.T) {
 	}
 	if _, err := runPreviewTest(t, store); err == nil {
 		t.Error("no client given: want an error")
+	}
+}
+
+func TestPreviewAssessment(t *testing.T) {
+	draft := source.Record{Spec: source.AHAssessments, ID: "a0A1", Name: "AH-1", Status: "Draft",
+		ClientID: "001000000000001AAA", ClientFirstName: "Edith", ClientLastName: "Carrow", AuthorID: "005A",
+		Date: "2026-12-01", Version: time.Time{}, LastModified: time.Now(),
+		Text: "Recent Falls Details: Edith fell in the lounge.\n\nNew Goal 1: Walk to the letterbox daily."}
+	store := &fakePreviewStore{clients: []sfstore.Client{{ID: "001000000000001AAA", Name: "Edith Carrow"}},
+		notes: []source.Record{draft}}
+	out, err := runPreviewTest(t, store, "--source", "ah", "Edith")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"######## Allied health assessment AH-1 (a0A1)",
+		"Status Draft: a real run only reads an assessment once it's Complete.",
+		"The allied health assessment:\n<record>\nRecent Falls Details: [CLIENT] fell in the lounge.",
+		"CREATE_GOAL",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if store.asked.source != "Assessment__c" || strings.Contains(out, "CLINICAL_EVENT:") {
+		t.Errorf("asked %+v; output:\n%s", store.asked, out)
+	}
+	if _, err := runPreviewTest(t, store, "--source", "calls", "Edith"); err == nil {
+		t.Error("unknown source: want an error")
 	}
 }

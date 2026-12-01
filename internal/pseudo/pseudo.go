@@ -28,9 +28,10 @@ import (
 type Role string
 
 const (
-	Client Role = "CLIENT"
-	Family Role = "FAMILY"
-	Staff  Role = "STAFF"
+	Client  Role = "CLIENT"
+	Family  Role = "FAMILY"
+	Staff   Role = "STAFF"
+	Contact Role = "CONTACT" // named in a record's own fields: a carer, contact person, GP
 )
 
 // Person is someone whose name is replaced. Names are the forms to look for
@@ -52,6 +53,32 @@ func Names(first, last string) []string {
 		}
 	}
 	return out
+}
+
+// FullNameForms returns the forms of a name held in one field, such as an
+// assessment's "Primary Contact Name": the name as written, first name and
+// last name. Titles ("Dr Anita Patel"), anything in brackets ("Susan
+// Whitaker (daughter)") and anything after " - " ("Anita Patel - 12 High
+// St", as a formula field gives it) are left out, so "Dr" or a street never
+// becomes a name form.
+func FullNameForms(full string) []string {
+	if i := strings.Index(full, " - "); i >= 0 {
+		full = full[:i]
+	}
+	if i := strings.IndexAny(full, "(["); i >= 0 {
+		full = full[:i]
+	}
+	words := strings.Fields(strings.NewReplacer(",", " ", ";", " ", "/", " ").Replace(full))
+	for len(words) > 0 && notFirstNames[strings.ToLower(strings.TrimSuffix(words[0], "."))] {
+		words = words[1:]
+	}
+	switch len(words) {
+	case 0:
+		return nil
+	case 1:
+		return Names(words[0], "")
+	}
+	return Names(strings.Join(words[:len(words)-1], " "), words[len(words)-1])
 }
 
 // Pseudonymiser holds the tokens for one note: the same person gets the same
@@ -239,7 +266,7 @@ var (
 	emailRE  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	numberRE = regexp.MustCompile(`\+?\d[\d -]*\d`)                                    // phone, Medicare, NDIS numbers: kept if 8+ digits
 	dateRE   = regexp.MustCompile(`^(\d{1,2}[- ]\d{1,2}[- ]\d{4}|\d{4}-\d{2}-\d{2})$`) // dates aren't identifiers
-	tokenRE  = regexp.MustCompile(`\[(?:CLIENT|FAMILY|STAFF|ID)(?:_\d+)?\]`)
+	tokenRE  = regexp.MustCompile(`\[(?:CLIENT|FAMILY|STAFF|CONTACT|ID)(?:_\d+)?\]`)
 )
 
 // Doc is one pseudonymised text.

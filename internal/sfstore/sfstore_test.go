@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"octopus/internal/notes"
 	"octopus/internal/pipeline"
 	"octopus/internal/registry"
 	"octopus/internal/registry/registrytest"
 	"octopus/internal/salesforce"
+	"octopus/internal/source"
 )
 
 type staticTokens struct{}
@@ -29,7 +29,7 @@ func newStore(t *testing.T, h http.HandlerFunc) *Store {
 	return &Store{Client: &salesforce.Client{HTTP: srv.Client(), InstanceURL: srv.URL, Version: "v64.0", Tokens: staticTokens{}}, TZ: tz}
 }
 
-func TestNotesAfter(t *testing.T) {
+func TestRecordsAfterNotes(t *testing.T) {
 	var soql []string
 	s := newStore(t, func(w http.ResponseWriter, r *http.Request) {
 		soql = append(soql, r.URL.Query().Get("q"))
@@ -44,7 +44,7 @@ func TestNotesAfter(t *testing.T) {
 	})
 	until := time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)
 
-	got, err := s.NotesAfter(context.Background(), notes.Cursor{LastModified: time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)}, until, 50)
+	got, err := s.RecordsAfter(context.Background(), source.Notes, source.Cursor{Version: time.Date(2026, 11, 26, 1, 0, 0, 0, time.UTC)}, until, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestNotesAfter(t *testing.T) {
 		t.Errorf("note 2 %+v", got[1])
 	}
 
-	_, _ = s.NotesAfter(context.Background(), notes.Cursor{LastModified: n.LastModified, ID: "a01'x"}, until, 50)
+	_, _ = s.RecordsAfter(context.Background(), source.Notes, source.Cursor{Version: n.Version, ID: "a01'x"}, until, 50)
 	if !strings.Contains(soql[1], `(LastModifiedDate > 2026-11-26T01:02:03Z OR (LastModifiedDate = 2026-11-26T01:02:03Z AND Id > 'a01\'x'))`) {
 		t.Errorf("cursor soql: %s", soql[1])
 	}
@@ -106,7 +106,7 @@ func TestUpsertAndSupersede(t *testing.T) {
 		w.Write([]byte(`[{"success":false,"errors":[{"statusCode":"ENTITY_IS_LOCKED","message":"Mum fell"}]},
 		                 {"success":false,"errors":[{"statusCode":"UNABLE_TO_LOCK_ROW","message":"x"}]}]`))
 	})
-	sg := pipeline.Suggestion{Key: "k1", Status: "Shadow", ActionType: "CREATE_RISK", ClientID: "001", SourceObject: notes.Object,
+	sg := pipeline.Suggestion{Key: "k1", Status: "Shadow", ActionType: "CREATE_RISK", ClientID: "001", SourceObject: source.Notes.Object,
 		SourceID: "a01", SourceVersion: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), Payload: map[string]any{"category": "Falls"},
 		Evidence: "She fell.", Rationale: "r", Confidence: 0.5, RunID: "run", Model: "rules", PromptVersion: "rules-3"}
 	if err := s.Upsert(context.Background(), []pipeline.Suggestion{sg}); err != nil {
@@ -206,6 +206,11 @@ func TestClientContext(t *testing.T) {
 			  "Who_Is_At_Risk__c":" ","Review_Date__c":"2027-01-31"}]}`))
 			return
 		}
+		if strings.Contains(q, "FROM Clinicial_Indicator__c") {
+			w.Write([]byte(`{"done":true,"records":[{"Id":"a0E1","Category__c":"Fall","Date_Reported__c":"2026-11-20",
+			  "Detail__c":"Found on the lounge floor."},{"Id":"a0E2","Category__c":"Hospital Admission","Date_Reported__c":null}]}`))
+			return
+		}
 		w.Write([]byte(`{"done":true,"records":[{"Id":"a0G1","Goal__c":"Mary to walk\nto the shops.","Status__c":null},
 		  {"Id":"a0G2","Goal__c":"` + strings.Repeat("x", 500) + `","Status__c":"Refocused"}]}`))
 	})
@@ -223,11 +228,23 @@ func TestClientContext(t *testing.T) {
 	want := []pipeline.ContextRecord{
 		{ID: "a0R1", Object: "Risk__c", Summary: "Risk: Falls, Mobility (status: Current)\ncategory: Falls;Mobility\n" +
 			"details: Unsteady standing up.\ncontrolMeasures: Walker indoors.\nRaised cushion.\nreviewDate: 2027-01-31"},
-		{ID: "a0G1", Object: "Goals__c", Summary: "Goal: Mary to walk to the shops. (status: (none))"},
+		{ID: "a0G1", Object: "Goals__c", Summary: "Goal (status: (none))\ngoal: Mary to walk\nto the shops."},
 	}
 	// Content isn't clipped: blank fields are left out, the rest is whole.
-	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) < 500 {
+	if len(got) != 5 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) < 500 {
 		t.Errorf("got %+v", got)
+	}
+	// Clinical events from the past year, after the risks and goals.
+	since := time.Now().In(s.TZ).AddDate(-1, 0, 0).Format(time.DateOnly)
+	if !strings.Contains(soql[2], "FROM Clinicial_Indicator__c WHERE Client_Name__c = '001000000000001AAA' AND (Date_Reported__c >= "+since) {
+		t.Errorf("event soql %q", soql[2])
+	}
+	events := []pipeline.ContextRecord{
+		{ID: "a0E1", Object: "Clinicial_Indicator__c", Summary: "Clinical event: Fall (date: 2026-11-20)\ndetail: Found on the lounge floor."},
+		{ID: "a0E2", Object: "Clinicial_Indicator__c", Summary: "Clinical event: Hospital Admission (date: (none))"},
+	}
+	if len(got) == 5 && (got[3] != events[0] || got[4] != events[1]) {
+		t.Errorf("events %+v", got[3:])
 	}
 }
 
@@ -279,7 +296,7 @@ func TestClientNotes(t *testing.T) {
 			"CreatedDate":"2026-11-30T05:00:00.000+0000","LastModifiedDate":"2026-11-30T05:00:00.000+0000",
 			"maica_cc__Contact__r":{"AccountId":"001000000000001AAA","FirstName":"Edith","LastName":"Carrow"}}]}`))
 	})
-	got, err := s.ClientNotes(context.Background(), "001000000000001AAA", "a3n1", 5)
+	got, err := s.ClientRecords(context.Background(), source.Notes, "001000000000001AAA", "a3n1", 5)
 	if err != nil || len(got) != 1 || got[0].Text != "She fell." || got[0].ClientLastName != "Carrow" {
 		t.Fatalf("notes %+v %v", got, err)
 	}

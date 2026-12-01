@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 	_ "time/tzdata" // the runtime image has no zoneinfo
@@ -95,32 +96,41 @@ func run() error {
 			APIKey:    cfg.OpenRouterAPIKey,
 			ModelName: cfg.OpenRouterModel,
 			Providers: cfg.OpenRouterProviders,
+
+			ReasoningEffort: cfg.ModelReasoningEffort,
 		}, MaxTokens: cfg.ModelMaxTokens}
 	}
 
-	poller := &pipeline.Poller{
-		Store: store,
-		Processor: &pipeline.Processor{
-			Store:     store,
-			Suggester: suggester,
-			AllowLive: cfg.AllowLive,
-			// A model needs the client's existing records to propose
-			// updates and spot repeats; the rules don't use them.
-			ClientContext: cfg.Suggester != "rules",
-			Log:           log,
-		},
-		Checkpoints: checkpoint.File{Path: cfg.CheckpointPath},
-		Interval:    cfg.PollInterval,
-		Settle:      cfg.SettleDelay,
-		StartFrom:   cfg.StartFrom,
-		BatchSize:   cfg.BatchSize,
-		MaxAttempts: cfg.MaxAttempts,
-		Log:         log,
+	processor := &pipeline.Processor{
+		Store:     store,
+		Suggester: suggester,
+		AllowLive: cfg.AllowLive,
+		// A model needs the client's existing records to propose updates and
+		// spot repeats; the rules don't use them.
+		ClientContext: cfg.Suggester != "rules",
+		Log:           log,
+	}
+	var pollers pipeline.Pollers
+	var sources []string
+	for _, src := range cfg.Sources {
+		pollers = append(pollers, &pipeline.Poller{
+			Source:      src,
+			Store:       store,
+			Processor:   processor,
+			Checkpoints: checkpoint.File{Path: filepath.Join(cfg.CheckpointDir, src.Object+".json")},
+			Interval:    cfg.PollInterval,
+			Settle:      cfg.SettleDelay,
+			StartFrom:   cfg.StartFrom,
+			BatchSize:   cfg.BatchSize,
+			MaxAttempts: cfg.MaxAttempts,
+			Log:         log,
+		})
+		sources = append(sources, src.Object)
 	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           healthHandler(poller, cfg.PollInterval, time.Now()),
+		Handler:           healthHandler(pollers, cfg.PollInterval, time.Now()),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
@@ -131,8 +141,8 @@ func run() error {
 	}()
 
 	log.Info("octopus started", "poll_interval", cfg.PollInterval.String(), "allow_live", cfg.AllowLive,
-		"suggester", poller.Processor.Suggester.Model())
-	err = poller.Run(ctx)
+		"suggester", suggester.Model(), "sources", sources)
+	err = pollers.Run(ctx)
 
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -144,22 +154,32 @@ func run() error {
 	return err
 }
 
-// healthHandler serves /healthz: 200 while polls are succeeding (or during
-// start-up), 503 once none has succeeded for three intervals.
-func healthHandler(p *pipeline.Poller, interval time.Duration, started time.Time) http.Handler {
+// healthHandler serves /healthz: 200 while every source's polls are
+// succeeding (or during start-up), 503 once one hasn't succeeded for three
+// intervals.
+func healthHandler(ps pipeline.Pollers, interval time.Duration, started time.Time) http.Handler {
+	type sourceHealth struct {
+		OK bool `json:"ok"`
+		pipeline.Health
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		h := p.Health()
 		stale := 3*interval + 30*time.Second
-		healthy := time.Since(h.LastSuccess) < stale || (h.LastSuccess.IsZero() && time.Since(started) < stale)
+		allOK := true
+		var out []sourceHealth
+		for _, h := range ps.Health() {
+			ok := time.Since(h.LastSuccess) < stale || (h.LastSuccess.IsZero() && time.Since(started) < stale)
+			allOK = allOK && ok
+			out = append(out, sourceHealth{ok, h})
+		}
 		w.Header().Set("Content-Type", "application/json")
-		if !healthy {
+		if !allOK {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 		_ = json.NewEncoder(w).Encode(struct {
-			OK bool `json:"ok"`
-			pipeline.Health
-		}{healthy, h})
+			OK      bool           `json:"ok"`
+			Sources []sourceHealth `json:"sources"`
+		}{allOK, out})
 	})
 	return mux
 }

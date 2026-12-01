@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"octopus/internal/notes"
+	"octopus/internal/source"
 )
 
 func TestRoundTrip(t *testing.T) {
@@ -16,12 +16,12 @@ func TestRoundTrip(t *testing.T) {
 	if _, ok, err := f.Load(); ok || err != nil {
 		t.Fatalf("empty: ok=%v err=%v", ok, err)
 	}
-	want := notes.Cursor{LastModified: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), ID: "a01000000000001AAA"}
+	want := source.Cursor{Version: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), ID: "a01000000000001AAA"}
 	if err := f.Save(want); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := f.Load()
-	if err != nil || !ok || !got.LastModified.Equal(want.LastModified) || got.ID != want.ID {
+	if err != nil || !ok || !got.Version.Equal(want.Version) || got.ID != want.ID {
 		t.Fatalf("got %+v ok=%v err=%v", got, ok, err)
 	}
 	entries, _ := os.ReadDir(filepath.Dir(f.Path))

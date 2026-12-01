@@ -174,3 +174,30 @@ func TestRelativesSharingSurname(t *testing.T) {
 		}
 	}
 }
+
+func TestFullNameForms(t *testing.T) {
+	for in, want := range map[string]string{
+		"Susan Whitaker (daughter)":        "Susan Whitaker|Susan|Whitaker",
+		"Dr Anita Patel":                   "Anita Patel|Anita|Patel",
+		"Dr. Patel":                        "Patel",
+		"Anita Patel - 12 High St, Hobart": "Anita Patel|Anita|Patel",
+		"Mary Ann van Dyke":                "Mary Ann van Dyke|Mary Ann van|Dyke",
+		"Mr":                               "",
+		"  ":                               "",
+	} {
+		if got := strings.Join(FullNameForms(in), "|"); got != want {
+			t.Errorf("FullNameForms(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	// A contact gets a CONTACT token, and comes back on restore.
+	p := New([]Person{{Role: Client, Names: Names("Joan", "Whitaker")},
+		{Role: Contact, Names: FullNameForms("Dr Anita Patel")}})
+	d := p.Apply("GP: Dr Anita Patel. Patel to review.")
+	if d.Text != "GP: Dr [CONTACT_1]. [CONTACT_1] to review." {
+		t.Errorf("Apply = %q", d.Text)
+	}
+	if got, err := p.Restore("Ask [CONTACT_1]."); err != nil || got != "Ask Anita Patel." {
+		t.Errorf("Restore = %q %v", got, err)
+	}
+}

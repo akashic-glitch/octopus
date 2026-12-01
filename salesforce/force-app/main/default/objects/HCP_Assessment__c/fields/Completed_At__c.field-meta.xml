@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Completed_At__c</fullName>
+    <description>When Status last changed to Complete. Set by a before-save flow; Octopus reads an assessment once, when this is set, and ignores later edits.</description>
+    <externalId>false</externalId>
+    <label>Completed At</label>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>DateTime</type>
+</CustomField>

@@ -74,8 +74,12 @@ type PicklistValue struct {
 // FieldDescribe is the part of a field describe Octopus uses.
 type FieldDescribe struct {
 	Name           string          `json:"name"`
+	Label          string          `json:"label"`
 	Type           string          `json:"type"` // string, textarea, picklist, multipicklist, date, boolean, reference, …
 	Length         int             `json:"length"`
+	Custom         bool            `json:"custom"`
+	Calculated     bool            `json:"calculated"`    // a formula field
+	HTMLFormatted  bool            `json:"htmlFormatted"` // rich text
 	PicklistValues []PicklistValue `json:"picklistValues"`
 }
 

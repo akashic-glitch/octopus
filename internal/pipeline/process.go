@@ -11,15 +11,15 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"octopus/internal/notes"
 	"octopus/internal/pseudo"
 	"octopus/internal/registry"
+	"octopus/internal/source"
 	"octopus/internal/suggest"
 )
 
-// octopusOwned fills registry.OwnedKeys from the note; anything a suggester
-// puts there is replaced.
-var octopusOwned = map[string]func(notes.Note) any{
+// octopusOwned fills registry.OwnedKeys from the source record; anything a
+// suggester puts there is replaced.
+var octopusOwned = map[string]func(source.Record) any{
 	"dateAdded":    noteDate,  // CREATE_RISK
 	"dateReported": noteDate,  // CLINICAL_EVENT
 	"assessedBy":   noteStaff, // CREATE_RISK
@@ -27,11 +27,11 @@ var octopusOwned = map[string]func(notes.Note) any{
 	"addedBy":      noteStaff, // for Goals__c.Added_By__c
 }
 
-func noteDate(n notes.Note) any { return blankToNil(n.Date) }
+func noteDate(n source.Record) any { return blankToNil(n.Date) }
 
 // noteStaff is the author's Staff__c record. Left blank when there isn't
 // exactly one, for the practitioner to fill in on review.
-func noteStaff(n notes.Note) any { return blankToNil(n.AuthorStaff) }
+func noteStaff(n source.Record) any { return blankToNil(n.AuthorStaff) }
 
 func blankToNil(s string) any {
 	if s == "" {
@@ -73,8 +73,9 @@ const maxPerNote = 50
 // asked again, since a model could answer differently the second time.
 // Suggestions for a version are written all or none, so a version is either
 // done or not started. Nothing already written is ever overwritten.
-func (p *Processor) Process(ctx context.Context, n notes.Note, reg registry.Registry) (Counts, error) {
+func (p *Processor) Process(ctx context.Context, n source.Record, reg registry.Registry) (Counts, error) {
 	var c Counts
+	reg = reg.For(n.Object, n.Previous != "") // the types this record may have
 	switch {
 	case strings.TrimSpace(n.Text) == "":
 		c.Skipped = "empty"
@@ -91,9 +92,11 @@ func (p *Processor) Process(ctx context.Context, n notes.Note, reg registry.Regi
 	if err != nil {
 		return c, fmt.Errorf("load existing suggestions: %w", err)
 	}
+	version := n.Version.UTC().Format(versionLayout)
+	runID := RunID(n.ID, version)
 	var current []match
 	for _, e := range existing {
-		if e.SourceVersion.Equal(n.LastModified) {
+		if e.RunID == runID {
 			current = append(current, existingMatch(e))
 		}
 	}
@@ -106,7 +109,7 @@ func (p *Processor) Process(ctx context.Context, n notes.Note, reg registry.Regi
 	// mapped back to the real text before they're validated.
 	ps := pseudo.New(notePeople(n))
 	doc := ps.Apply(n.Text)
-	in := suggest.Input{Text: doc.Text, Types: reg}
+	in := suggest.Input{Text: doc.Text, Types: reg, Kind: n.Kind, Form: n.Form, Previous: n.Previous}
 	targets := map[string]ContextRecord{}
 	docs := []*pseudo.Doc{doc}
 	if p.ClientContext {
@@ -133,8 +136,6 @@ func (p *Processor) Process(ctx context.Context, n notes.Note, reg registry.Regi
 	}
 	c.Proposed = len(proposals)
 
-	version := n.LastModified.UTC().Format(versionLayout)
-	runID := RunID(n.ID, version)
 	var valid []Suggestion
 	var matches []match
 	seen := map[match]bool{}
@@ -178,12 +179,17 @@ func (p *Processor) Process(ctx context.Context, n notes.Note, reg registry.Regi
 }
 
 // notePeople are the people whose names are swapped for tokens: the client
-// is [CLIENT], the note's author [STAFF_1].
-func notePeople(n notes.Note) []pseudo.Person {
-	return []pseudo.Person{
+// is [CLIENT], the author [STAFF_1], and people named in the record's own
+// fields (an assessment's contacts and GP) [CONTACT_1] and on.
+func notePeople(n source.Record) []pseudo.Person {
+	people := []pseudo.Person{
 		{Role: pseudo.Client, Names: pseudo.Names(n.ClientFirstName, n.ClientLastName)},
 		{Role: pseudo.Staff, Names: pseudo.Names(n.AuthorFirstName, n.AuthorLastName)},
 	}
+	for _, o := range n.Others {
+		people = append(people, pseudo.Person{Role: pseudo.Contact, Names: pseudo.FullNameForms(o)})
+	}
+	return people
 }
 
 // restore maps a proposal written against the pseudonymised text back to
@@ -273,7 +279,7 @@ func canonicalJSON(m map[string]any) string {
 // Anything not proposed again stays open for a person to decide, even if the
 // sentence it quoted has gone: Octopus never decides a suggestion no longer
 // applies. The cost is the occasional duplicate, which a person dismisses.
-func (p *Processor) supersede(ctx context.Context, n notes.Note, existing []Existing, current []match, c *Counts) error {
+func (p *Processor) supersede(ctx context.Context, n source.Record, existing []Existing, current []match, c *Counts) error {
 	newBy := map[string][]match{}
 	for _, m := range current {
 		newBy[m.group] = append(newBy[m.group], m)
@@ -326,7 +332,7 @@ func (p *Processor) supersede(ctx context.Context, n notes.Note, existing []Exis
 // build validates a proposal and turns it into a Suggestion. Problems name
 // fields and rules only, never values.
 // The key is set by the caller, which knows the proposal's position.
-func (p *Processor) build(n notes.Note, prop suggest.Proposal, reg registry.Registry, runID string) (Suggestion, []string) {
+func (p *Processor) build(n source.Record, prop suggest.Proposal, reg registry.Registry, runID string) (Suggestion, []string) {
 	t, ok := reg[prop.ActionType]
 	if !ok {
 		return Suggestion{}, []string{"action type not enabled"}
@@ -344,8 +350,11 @@ func (p *Processor) build(n notes.Note, prop suggest.Proposal, reg registry.Regi
 		problems = append(problems, "below confidence threshold")
 	}
 	evidence := strings.TrimSpace(prop.Evidence)
-	if !notes.ContainsVerbatim(n.Text, evidence) {
-		problems = append(problems, "evidence not found verbatim in the note")
+	switch {
+	case !source.ContainsVerbatim(n.Text, evidence):
+		problems = append(problems, "evidence not found verbatim in the source")
+	case n.Form && !source.WithinOneField(n.Text, evidence):
+		problems = append(problems, "evidence spans more than one field")
 	}
 	rationale := truncate(strings.TrimSpace(prop.Rationale), rationaleMax)
 	if rationale == "" {
@@ -380,7 +389,7 @@ func (p *Processor) build(n notes.Note, prop suggest.Proposal, reg registry.Regi
 		ActionType:    t.Key,
 		ClientID:      n.ClientID,
 		AssignedTo:    n.AuthorID,
-		SourceObject:  notes.Object,
+		SourceObject:  n.Object,
 		SourceID:      n.ID,
 		SourceVersion: n.LastModified,
 		TargetID:      prop.TargetID,
