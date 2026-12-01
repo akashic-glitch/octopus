@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,7 +84,9 @@ func parse(raw []byte, types registry.Registry) ([]suggest.Proposal, error) {
 	for _, o := range out.Suggestions {
 		payload := make(map[string]any, len(o.Payload))
 		for k, v := range o.Payload {
-			payload[k] = joinMulti(types[o.ActionType], k, v)
+			if v, ok := payloadValue(types[o.ActionType], k, v); ok {
+				payload[k] = v
+			}
 		}
 		props = append(props, suggest.Proposal{
 			ActionType: o.ActionType,
@@ -95,6 +98,37 @@ func parse(raw []byte, types registry.Registry) ([]suggest.Proposal, error) {
 		})
 	}
 	return props, nil
+}
+
+// payloadValue turns a field from the model's output into a payload value,
+// or reports false for an empty one (the model had nothing for it: see
+// Schema). A checkbox or number asked for as text is turned back.
+func payloadValue(t *registry.ActionType, key string, v any) (any, bool) {
+	switch x := v.(type) {
+	case nil:
+		return nil, false
+	case string:
+		if strings.TrimSpace(x) == "" {
+			return nil, false
+		}
+		if t != nil {
+			switch t.Specs[key].Type {
+			case "boolean":
+				if b, err := strconv.ParseBool(x); err == nil {
+					return b, true
+				}
+			case "int", "double", "currency", "percent":
+				if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
+					return f, true
+				}
+			}
+		}
+	case []any:
+		if len(x) == 0 {
+			return nil, false
+		}
+	}
+	return joinMulti(t, key, v), true // anything else is for validation to judge
 }
 
 // joinMulti turns a multi-select array into "a;b". Anything else is left

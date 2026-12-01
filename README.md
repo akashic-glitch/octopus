@@ -38,7 +38,10 @@ gave in five seconds), until a model hosted in Australia is
 chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
 Config refuses it with `ALLOW_LIVE`. Each request
 asks for zero data retention, no data collection, `store: false`, and only
-providers that honour the JSON schema. The production provider still needs
+providers that honour the JSON schema. In that schema every payload field is
+required and given empty ("" or []) when the record says nothing about it:
+Anthropic models allow at most 24 optional (and 16 nullable) fields, and
+the five action types have about 30. The production provider still needs
 privacy officer sign-off.
 Notes are already pseudonymised before any suggester sees them, rules included.
 

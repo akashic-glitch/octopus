@@ -58,12 +58,20 @@ func TestSchemaFromSourceRegistry(t *testing.T) {
 			t.Errorf("risk schema asks the model for %s", owned)
 		}
 	}
-	if !slices.Equal(risk["required"].([]string), []string{"category", "details"}) {
+	// Every field is required (Anthropic limits optional ones); a field
+	// that's optional in the registry can be empty, a required one can't.
+	if len(risk["required"].([]string)) != len(fields) {
 		t.Errorf("risk required %v", risk["required"])
 	}
 	cat := fields["category"].(map[string]any)
 	if cat["type"] != "array" || !slices.Contains(cat["items"].(map[string]any)["enum"].([]any), any("Falls")) {
 		t.Errorf("risk category %v", cat)
+	}
+	if enum, _ := fields["impact"].(map[string]any)["enum"].([]any); !slices.Contains(enum, any("")) {
+		t.Errorf("optional picklist can't be empty: %v", fields["impact"])
+	}
+	if sens := fields["sensitive"].(map[string]any); sens["type"] != "string" || !slices.Equal(sens["enum"].([]any), []any{"true", "false", ""}) {
+		t.Errorf("optional checkbox %v", sens)
 	}
 
 	event := byKey["CLINICAL_EVENT"]["properties"].(map[string]any)
@@ -147,7 +155,8 @@ func TestOffered(t *testing.T) {
 		t.Errorf("offered with a risk %v", got)
 	}
 	s := typeSchema(&upd)
-	if !slices.Contains(s["required"].([]string), "target") || len(props(t, s, "payload")["required"].([]string)) != 0 {
+	pl := props(t, s, "payload")
+	if !slices.Contains(s["required"].([]string), "target") || len(pl["required"].([]string)) != len(pl["properties"].(map[string]any)) {
 		t.Errorf("update schema %v", s)
 	}
 }
@@ -257,10 +266,16 @@ func TestUpdateRiskFromSource(t *testing.T) {
 		t.Error("update doesn't require a target")
 	}
 	payload := props(t, upd, "payload")
-	if req := payload["required"].([]string); len(req) != 0 {
+	fields := payload["properties"].(map[string]any)
+	if req := payload["required"].([]string); len(req) != len(fields) {
 		t.Errorf("update requires %v", req)
 	}
-	fields := payload["properties"].(map[string]any)
+	for k, f := range fields { // all present, but each can be empty
+		f := f.(map[string]any)
+		if enum, ok := f["enum"].([]any); ok && !slices.Contains(enum, any("")) {
+			t.Errorf("update field %s can't be empty", k)
+		}
+	}
 	for _, never := range []string{"dateAdded", "assessedBy", "sensitive"} {
 		if _, ok := fields[never]; ok {
 			t.Errorf("update can change %s", never)
@@ -268,5 +283,25 @@ func TestUpdateRiskFromSource(t *testing.T) {
 	}
 	if _, ok := fields["controlMeasures"]; !ok {
 		t.Error("update can't change control measures")
+	}
+}
+
+// The model gives every field; empty ones are dropped, and a checkbox or
+// number asked for as text is turned back.
+func TestParseEmptyFields(t *testing.T) {
+	reg := registrytest.Registry(registry.ModeShadow)
+	out := `{"suggestions":[{"actionType":"CREATE_RISK","evidence":"e","rationale":"r","confidence":0.5,"payload":{
+	  "details":"Fell.","category":["Falls"],"whoIsAtRisk":"","impact":"","sensitive":"true","impactedActivity":"  ","controlMeasures":""}},
+	  {"actionType":"CREATE_GOAL","evidence":"e","rationale":"r","confidence":0.5,"payload":{"goal":"Walk.","reablement":"false","relatedTo":[]}}]}`
+	got, err := parse([]byte(out), reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	risk, goal := got[0].Payload, got[1].Payload
+	if len(risk) != 3 || risk["details"] != "Fell." || risk["category"] != "Falls" || risk["sensitive"] != true {
+		t.Errorf("risk payload %v", risk)
+	}
+	if len(goal) != 2 || goal["reablement"] != false {
+		t.Errorf("goal payload %v", goal)
 	}
 }

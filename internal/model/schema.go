@@ -40,6 +40,13 @@ func offered(types registry.Registry, records []suggest.Record) []*registry.Acti
 // It sticks to keywords structured-output modes commonly support (type,
 // properties, required, additionalProperties, enum, items, anyOf). Lengths
 // and ranges are in descriptions; the pipeline enforces them.
+//
+// Every payload field is required, and one the model has nothing for is
+// empty ("" or []): parse drops those. Optional fields would be simpler,
+// but Anthropic's structured output allows at most 24 of them in a schema
+// (the five types have about 30), and at most 16 nullable ones, so neither
+// optional nor nullable fields scale. A field that isn't text (a checkbox,
+// a number) is asked for as text when it's optional, so it can be empty.
 func Schema(types []*registry.ActionType) map[string]any {
 	variants := make([]any, 0, len(types))
 	for _, t := range types {
@@ -65,10 +72,11 @@ func typeSchema(t *registry.ActionType) map[string]any {
 		if fs == nil {
 			continue
 		}
-		payload[key] = fs
-		if t.FieldMap.Fields[key].Required && !t.IsUpdate() {
-			required = append(required, key)
+		if !t.FieldMap.Fields[key].Required || t.IsUpdate() {
+			fs = emptiable(fs)
 		}
+		payload[key] = fs
+		required = append(required, key)
 	}
 	props := map[string]any{
 		"actionType": map[string]any{"type": "string", "enum": []any{t.Key}},
@@ -127,6 +135,27 @@ func fieldSchema(t *registry.ActionType, key string) map[string]any {
 		}
 		return fs
 	}
+}
+
+// emptiable lets a field the model has nothing for be given empty: "" for
+// text and single picklists, [] for multi-select. A checkbox or number
+// becomes text, "" or its value, which parse turns back.
+func emptiable(fs map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range fs {
+		out[k] = v
+	}
+	switch fs["type"] {
+	case "string":
+		if enum, ok := fs["enum"].([]any); ok {
+			out["enum"] = append(slices.Clone(enum), "")
+		}
+	case "boolean":
+		out["type"], out["enum"] = "string", []any{"true", "false", ""}
+	case "integer", "number":
+		out["type"], out["description"] = "string", "A number, or empty."
+	}
+	return out
 }
 
 func object(props map[string]any, required []string) map[string]any {
