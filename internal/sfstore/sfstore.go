@@ -352,7 +352,11 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 			kind = "Incident"
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "%s: %s (date: %s; status: %s)", kind, orNone(i.Type), orNone(i.Date), orNone(i.Status))
+		if kind == "Complaint" { // its type is Complaint too
+			fmt.Fprintf(&b, "Complaint (date: %s; status: %s)", orNone(i.Date), orNone(i.Status))
+		} else {
+			fmt.Fprintf(&b, "%s: %s (date: %s; status: %s)", kind, orNone(i.Type), orNone(i.Date), orNone(i.Status))
+		}
 		if v := strings.TrimSpace(deref(i.Summary)); v != "" {
 			fmt.Fprintf(&b, "\nsummary: %s", v)
 		}

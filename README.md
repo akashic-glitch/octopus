@@ -20,8 +20,8 @@ sources (`Sources__c` on the registry). `CLINICAL_EVENT` is for notes and
 reassessments (`Assessment__c:reassessment`): a client's first assessment
 restates their history, so it gets none, and a reassessment is sent with the
 previous assessment's date so the model proposes only events since then.
-`CREATE_INCIDENT` (an Incidents & Complaints record, incidents only) has the
-same sources; it may be a stub for staff to complete, since a note rarely
+`CREATE_INCIDENT` and `CREATE_COMPLAINT` (both Incidents & Complaints
+records, told apart by Event Type) have the same sources; either it may be a stub for staff to complete, since a note rarely
 holds a whole incident report. Every record is sent with its own date, so
 "on Tuesday" can be turned into an event date.
 

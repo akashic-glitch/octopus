@@ -97,7 +97,9 @@ if ([SELECT COUNT() FROM Clinicial_Indicator__c WHERE Client_Name__c = :edith AN
 //   scam        model: CREATE_INCIDENT (Other): reported by the client, not
 //               clinical, didn't happen during a visit
 //   damage      model: CREATE_INCIDENT (Damage): staff broke a lamp
-//   complaint   model: no CREATE_INCIDENT (complaints aren't on the menu)
+//   complaint   model: CREATE_COMPLAINT (relationship Client), no incident
+//   family      model: CREATE_COMPLAINT (relationship Family) passed on by
+//               the worker; no incident
 // A model may also propose CREATE_INCIDENT for the falls, the choking and
 // the hospital admission, beside their clinical events.
 List<List<String>> scenarios = new List<List<String>>{
@@ -137,7 +139,11 @@ List<List<String>> scenarios = new List<List<String>>{
         + 'Apologised; Arthur said it was an old lamp but he uses it every evening. Lamp unplugged and set aside.</p>'},
     new List<String>{'Joan Whitaker', 'Participant Note',
         '<p>Meal prep visit. Joan said she is unhappy that her Tuesday visits have changed time three weeks running without anyone '
-        + 'calling her, and she would like someone from the office to ring her about it.</p>'}
+        + 'calling her, and she would like someone from the office to ring her about it.</p>'},
+    new List<String>{'Arthur Penrose', 'Participant Note',
+        '<p>Social support visit, cafe and a walk by the river. While I was there his daughter Kate rang and asked me to pass on that '
+        + 'she is upset the support worker arrived 45 minutes late twice this week and left early on Monday, and no one let them know. '
+        + 'She wants the coordinator to call her.</p><p>Arthur himself said he was not bothered.</p>'}
 };
 List<maica_cc__Participant_Note__c> notes = new List<maica_cc__Participant_Note__c>();
 for (List<String> s : scenarios) {

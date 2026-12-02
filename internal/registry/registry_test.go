@@ -146,7 +146,7 @@ func TestSourceRegistryMatchesObjects(t *testing.T) {
 
 func TestSourcesFromRegistry(t *testing.T) {
 	reg := registrytest.Registry(registry.ModeShadow)
-	if len(reg) != 6 {
+	if len(reg) != 7 {
 		t.Fatalf("loaded %d types", len(reg))
 	}
 	notes := reg.For("maica_cc__Participant_Note__c", false)
@@ -157,7 +157,7 @@ func TestSourcesFromRegistry(t *testing.T) {
 	if _, ok := ah["CLINICAL_EVENT"]; ok {
 		t.Error("CLINICAL_EVENT offered for a first assessment")
 	}
-	for _, k := range []string{"CLINICAL_EVENT", "CREATE_INCIDENT"} {
+	for _, k := range []string{"CLINICAL_EVENT", "CREATE_INCIDENT", "CREATE_COMPLAINT"} {
 		if _, ok := notes[k]; !ok {
 			t.Errorf("%s not offered for session notes", k)
 		}
@@ -199,6 +199,12 @@ func TestIncidentValues(t *testing.T) {
 	}
 	if !registry.IsOwned("reportingStaff") || inc.FieldMap.Defaults["Event_Type__c"] != "Incident" {
 		t.Errorf("CREATE_INCIDENT %+v", inc.FieldMap)
+	}
+	// A complaint's types are set by default, not by the model.
+	c := registrytest.Registry("")["CREATE_COMPLAINT"]
+	if c.TargetObject != inc.TargetObject || c.FieldMap.Defaults["Event_Type__c"] != "Complaint" ||
+		c.FieldMap.Defaults["Incident_Type__c"] != "Complaint" || c.FieldMap.Fields["incidentType"].Field != "" {
+		t.Errorf("CREATE_COMPLAINT %+v", c.FieldMap)
 	}
 
 	// A listed value the field doesn't have is a warning, not a failure.

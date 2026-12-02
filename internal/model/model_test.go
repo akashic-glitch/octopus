@@ -51,7 +51,7 @@ func TestSchemaFromSourceRegistry(t *testing.T) {
 	for _, t := range types {
 		keys = append(keys, t.Key)
 	}
-	if !slices.Equal(keys, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
+	if !slices.Equal(keys, []string{"CLINICAL_EVENT", "CREATE_COMPLAINT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
 		t.Fatalf("offered %v", keys)
 	}
 	schema := Schema(types)
@@ -71,6 +71,7 @@ func TestSchemaFromSourceRegistry(t *testing.T) {
 	want := map[string]string{
 		"CLINICAL_EVENT":  "category,detail",
 		"CREATE_INCIDENT": "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,incidentType,involvedIndividuals,location,results,summary,witnesses",
+		"CREATE_COMPLAINT": "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,involvedIndividuals,relationship,summary",
 		"CREATE_RISK":     "category,controlMeasures,details,impact,impactedActivity,probability,reviewDate,sensitive,whoIsAtRisk",
 	}
 	for k, w := range want { // never the fields Octopus fills
@@ -140,11 +141,11 @@ func TestOffered(t *testing.T) {
 		return out
 	}
 	// No risks on file: nothing to update. A required lookup can't be asked for.
-	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
+	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_COMPLAINT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
 		t.Errorf("offered %v", got)
 	}
 	recs := []suggest.Record{{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls"}}
-	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK", "UPDATE_RISK"}) {
+	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_COMPLAINT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK", "UPDATE_RISK"}) {
 		t.Errorf("offered with a risk %v", got)
 	}
 	s := typeSchema(&upd)
@@ -163,6 +164,9 @@ func TestPrompts(t *testing.T) {
 		"[CLIENT] is the client",
 		"CREATE_INCIDENT: New incident (create a Incidents_Complaints__c record)\n  An incident is an event of concern",
 		"  Every fall is an incident. Several falls reported in one record are one incident",
+		"CREATE_COMPLAINT: New complaint (create a Incidents_Complaints__c record)\n  A complaint is someone",
+		"dateOfEvent is the date the complaint was made",
+		"  relationship: one of: Client | Family | Friend | Other Carer | Support Worker\n",
 		"  incidentType (required): one of: Fall | Injury | Emergency | Damage | Medical Event | Near Miss | Other\n",
 	} {
 		if !strings.Contains(sys, want) {

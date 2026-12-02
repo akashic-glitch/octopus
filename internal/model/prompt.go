@@ -11,7 +11,7 @@ import (
 // PromptVersion is recorded on every suggestion (Prompt_Version__c). Change
 // it whenever the wording below or the shape of Schema changes, so Shadow
 // results from different prompts can be told apart.
-const PromptVersion = "model-11"
+const PromptVersion = "model-13"
 
 const instructions = `You read a record written by a practitioner at an aged-care provider (a session note or an assessment), and suggest follow-up records from a fixed menu. A practitioner reviews every suggestion before anything is created; you never create records yourself.
 
@@ -35,10 +35,13 @@ Rules:
 // on the menu.
 var guidance = map[string]string{
 	"UPDATE_RISK": `Update a risk when the record shows it has changed. For a falls risk, that's when falling seems to be getting more likely or more harmful (falls more often, a new cause, an injury, control measures not working), not for every fall the risk already covers.`,
+	"CREATE_COMPLAINT": `A complaint is someone (the client, family, a friend or another carer) telling staff they're unhappy with the organisation: its services, staff, communication or decisions, wanting it put right or wanting someone to hear it. It may be about something that happened away from a visit, and may be passed on by someone else.
+Suggest one when the record reports such dissatisfaction, even when it says little: the suggestion reminds staff to lodge it, and they complete it. Fill only what the record says and leave the rest empty. relationship is who made the complaint. dateOfEvent is the date the complaint was made, not the date of what it's about: often the record's own date, but not always ("she rang the office on Monday"). The rationale says what the complaint is about.
+Not a complaint: unhappiness with things outside the organisation (their health, the weather, another provider), or a concern for the client's safety, which may be an incident. A record can need both.`,
 	"CREATE_INCIDENT": `An incident is an event of concern to the organisation that may need follow-up, investigation or resolution. It may be clinical (a fall, an injury, a medical emergency) or not (damage, a near miss, abuse or mistreatment, conflict with someone, a concern about a carer or a service), as long as it bears on the client's care. It needn't have happened during a visit: something the client or someone else reports to staff counts.
 Every fall is an incident. Several falls reported in one record are one incident, described together (each is still its own clinical event).
 Suggest one when the record describes such an event, even when it says too little to fill most fields: the suggestion reminds staff that something may be worth looking into, and they complete the report. Fill only what the record says and leave the rest empty; summary and description can be short. The rationale says what may need following up.
-An event can need a clinical event and an incident both: suggest both when it's an event on the clinical event list that also needs following up. A long-standing condition, or a risk with no particular event, isn't an incident. Complaints about the organisation aren't on this menu.`,
+An event can need a clinical event and an incident both: suggest both when it's an event on the clinical event list that also needs following up. A long-standing condition, or a risk with no particular event, isn't an incident. A complaint about the organisation is a complaint, not an incident.`,
 }
 
 // SystemPrompt is the instructions plus the menu of action types, built

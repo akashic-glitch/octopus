@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>New complaint</label>
+    <protected>false</protected>
+    <values>
+        <field>Confidence_Threshold__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Dismiss_Requires_Note__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Escalate_On_Dismiss__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>Expiry_Days__c</field>
+        <value xsi:nil="true"/>
+    </values>
+    <values>
+        <field>Field_Map__c</field>
+        <value xsi:type="xsd:string">{
+  &quot;fields&quot;: {
+    &quot;summary&quot;:             { &quot;field&quot;: &quot;Summary_of_Event__c&quot;, &quot;required&quot;: true },
+    &quot;description&quot;:         { &quot;field&quot;: &quot;Description_of_Event__c&quot;, &quot;required&quot;: true },
+    &quot;relationship&quot;:        { &quot;field&quot;: &quot;Relationship_with_VC__c&quot; },
+    &quot;dateOfEvent&quot;:         { &quot;field&quot;: &quot;Date_of_Event__c&quot; },
+    &quot;eventsPrior&quot;:         { &quot;field&quot;: &quot;Events_Prior_to_the_Event__c&quot; },
+    &quot;immediateAction&quot;:     { &quot;field&quot;: &quot;Immediate_Action_Taken__c&quot; },
+    &quot;involvedIndividuals&quot;: { &quot;field&quot;: &quot;Involved_Individuals__c&quot; },
+    &quot;followUpRequired&quot;:    { &quot;field&quot;: &quot;Follow_Up_Action_Required__c&quot; },
+    &quot;reportingStaff&quot;:      { &quot;field&quot;: &quot;Reporting_Staff_Name__c&quot; }
+  },
+  &quot;clientField&quot;: &quot;Client_Name__c&quot;,
+  &quot;defaults&quot;: { &quot;Event_Type__c&quot;: &quot;Complaint&quot;, &quot;Incident_Type__c&quot;: &quot;Complaint&quot;, &quot;Event_Status__c&quot;: &quot;Event Reported&quot; }
+}</value>
+    </values>
+    <values>
+        <field>Mode__c</field>
+        <value xsi:type="xsd:string">Shadow</value>
+    </values>
+    <values>
+        <field>Operation__c</field>
+        <value xsi:type="xsd:string">Create</value>
+    </values>
+    <values>
+        <field>Sources__c</field>
+        <value xsi:type="xsd:string">maica_cc__Participant_Note__c, Assessment__c:reassessment, HCP_Assessment__c:reassessment</value>
+    </values>
+    <values>
+        <field>Target_Object__c</field>
+        <value xsi:type="xsd:string">Incidents_Complaints__c</value>
+    </values>
+</CustomMetadata>

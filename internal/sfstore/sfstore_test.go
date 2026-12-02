@@ -208,7 +208,9 @@ func TestClientContext(t *testing.T) {
 		}
 		if strings.Contains(q, "FROM Incidents_Complaints__c") {
 			w.Write([]byte(`{"done":true,"records":[{"Id":"a0I1","Event_Type__c":"Incident","Incident_Type__c":"Near Miss",
-			  "Date_of_Event__c":"2026-11-02","Event_Status__c":"Event Reported","Summary_of_Event__c":"Nearly fell on the stairs"}]}`))
+			  "Date_of_Event__c":"2026-11-02","Event_Status__c":"Event Reported","Summary_of_Event__c":"Nearly fell on the stairs"},
+			  {"Id":"a0I2","Event_Type__c":"Complaint","Incident_Type__c":"Complaint","Date_of_Event__c":"2026-07-06",
+			  "Event_Status__c":"Investigation Completed","Summary_of_Event__c":"Unhappy about CM communication"}]}`))
 			return
 		}
 		if strings.Contains(q, "FROM Clinicial_Indicator__c") {
@@ -236,7 +238,7 @@ func TestClientContext(t *testing.T) {
 		{ID: "a0G1", Object: "Goals__c", Summary: "Goal (status: (none))\ngoal: Mary to walk\nto the shops."},
 	}
 	// Content isn't clipped: blank fields are left out, the rest is whole.
-	if len(got) != 6 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) < 500 {
+	if len(got) != 7 || got[0] != want[0] || got[1] != want[1] || len([]rune(got[2].Summary)) < 500 {
 		t.Errorf("got %+v", got)
 	}
 	// Clinical events from the past year, after the risks and goals.
@@ -248,7 +250,7 @@ func TestClientContext(t *testing.T) {
 		{ID: "a0E1", Object: "Clinicial_Indicator__c", Summary: "Clinical event: Fall (date: 2026-11-20)\ndetail: Found on the lounge floor."},
 		{ID: "a0E2", Object: "Clinicial_Indicator__c", Summary: "Clinical event: Hospital Admission (date: (none))"},
 	}
-	if len(got) == 6 && (got[3] != events[0] || got[4] != events[1]) {
+	if len(got) == 7 && (got[3] != events[0] || got[4] != events[1]) {
 		t.Errorf("events %+v", got[3:])
 	}
 	if !strings.Contains(soql[3], "FROM Incidents_Complaints__c WHERE Client_Name__c = '001000000000001AAA' AND (Date_of_Event__c >= "+since) {
@@ -256,8 +258,10 @@ func TestClientContext(t *testing.T) {
 	}
 	inc := pipeline.ContextRecord{ID: "a0I1", Object: "Incidents_Complaints__c",
 		Summary: "Incident: Near Miss (date: 2026-11-02; status: Event Reported)\nsummary: Nearly fell on the stairs"}
-	if len(got) == 6 && got[5] != inc {
-		t.Errorf("incident %+v", got[5])
+	complaint := pipeline.ContextRecord{ID: "a0I2", Object: "Incidents_Complaints__c",
+		Summary: "Complaint (date: 2026-07-06; status: Investigation Completed)\nsummary: Unhappy about CM communication"}
+	if len(got) == 7 && (got[5] != inc || got[6] != complaint) {
+		t.Errorf("incidents %+v", got[5:])
 	}
 }
 
