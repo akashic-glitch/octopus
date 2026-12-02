@@ -709,9 +709,11 @@ func TestProcessWithModel(t *testing.T) {
 	fake := &modeltest.Fake{Respond: modeltest.Returns(map[string]any{"suggestions": []any{
 		map[string]any{"actionType": "CLINICAL_EVENT", "evidence": "[CLIENT] slipped in the shower; [STAFF_1] found her.",
 			"rationale": "[CLIENT] had a fall.", "confidence": 0.85,
-			"payload": map[string]any{"category": "Fall", "detail": "[CLIENT] slipped in the shower and was found by [STAFF_1]."}},
+			"payload": []any{map[string]any{"field": "category", "value": "Fall"},
+				map[string]any{"field": "detail", "value": "[CLIENT] slipped in the shower and was found by [STAFF_1]."}}},
 		map[string]any{"actionType": "UPDATE_RISK", "target": "R1", "evidence": "[CLIENT] slipped in the shower",
-			"rationale": "Another fall.", "confidence": 0.7, "payload": map[string]any{"controlMeasures": "Non-slip mat; call [FAMILY_1]."}},
+			"rationale": "Another fall.", "confidence": 0.7, "payload": []any{
+				map[string]any{"field": "controlMeasures", "value": "Non-slip mat; call [FAMILY_1]."}}},
 	}})}
 	p := &Processor{Store: store, Suggester: &model.Suggester{Client: fake}, ClientContext: true, Log: quiet}
 	c, err := p.Process(context.Background(), n, withUpdateRisk())
@@ -812,8 +814,8 @@ func TestProcessReassessment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := sg.in.Types["CLINICAL_EVENT"]; !ok || sg.in.Previous != "2026-08-14" {
-		t.Errorf("types %v previous %q", slices.Collect(maps.Keys(sg.in.Types)), sg.in.Previous)
+	if _, ok := sg.in.Types["CLINICAL_EVENT"]; !ok || sg.in.Previous != "2026-08-14" || sg.in.Date != "2026-11-30" {
+		t.Errorf("types %v previous %q date %q", slices.Collect(maps.Keys(sg.in.Types)), sg.in.Previous, sg.in.Date)
 	}
 	if c.Written != 1 || store.upserted[0].ActionType != "CLINICAL_EVENT" {
 		t.Errorf("counts %+v", c)

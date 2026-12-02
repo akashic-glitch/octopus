@@ -25,6 +25,9 @@ var octopusOwned = map[string]func(source.Record) any{
 	"assessedBy":   noteStaff, // CREATE_RISK
 	"reportedBy":   noteStaff, // CLINICAL_EVENT
 	"addedBy":      noteStaff, // for Goals__c.Added_By__c
+	// CREATE_INCIDENT: the author reported it. The event's own date is the
+	// model's to give (dateOfEvent), from the record's date.
+	"reportingStaff": noteStaff,
 }
 
 func noteDate(n source.Record) any { return blankToNil(n.Date) }
@@ -109,7 +112,7 @@ func (p *Processor) Process(ctx context.Context, n source.Record, reg registry.R
 	// mapped back to the real text before they're validated.
 	ps := pseudo.New(notePeople(n))
 	doc := ps.Apply(n.Text)
-	in := suggest.Input{Text: doc.Text, Types: reg, Kind: n.Kind, Form: n.Form, Previous: n.Previous}
+	in := suggest.Input{Text: doc.Text, Types: reg, Kind: n.Kind, Form: n.Form, Previous: n.Previous, Date: n.Date}
 	targets := map[string]ContextRecord{}
 	docs := []*pseudo.Doc{doc}
 	if p.ClientContext {
@@ -373,6 +376,9 @@ func (p *Processor) build(n source.Record, prop suggest.Proposal, reg registry.R
 				payload[k] = v
 			}
 		}
+	}
+	if cleared := t.ClearInvalid(payload); len(cleared) > 0 {
+		p.Log.Info("invalid values cleared", "type", t.Key, "fields", cleared) // keys only, never values
 	}
 	clean, payloadProblems := t.ValidatePayload(payload)
 	problems = append(problems, payloadProblems...)

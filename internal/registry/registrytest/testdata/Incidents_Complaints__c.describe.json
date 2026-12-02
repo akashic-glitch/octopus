@@ -1,0 +1,270 @@
+{
+ "name": "Incidents_Complaints__c",
+ "fields": [
+  {
+   "name": "Id",
+   "type": "id",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Name",
+   "type": "string",
+   "length": 80,
+   "picklistValues": []
+  },
+  {
+   "name": "Client_Name__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Reporting_Staff_Name__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Reporting_Staff_Role__c",
+   "type": "string",
+   "length": 1300,
+   "picklistValues": []
+  },
+  {
+   "name": "Incident_Type__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Fall",
+     "active": true
+    },
+    {
+     "value": "Injury",
+     "active": true
+    },
+    {
+     "value": "Emergency",
+     "active": true
+    },
+    {
+     "value": "Damage",
+     "active": true
+    },
+    {
+     "value": "Medical Event",
+     "active": true
+    },
+    {
+     "value": "Near Miss",
+     "active": true
+    },
+    {
+     "value": "Other",
+     "active": true
+    },
+    {
+     "value": "Complaint",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Relationship_with_VC__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Client",
+     "active": true
+    },
+    {
+     "value": "Family",
+     "active": true
+    },
+    {
+     "value": "Friend",
+     "active": true
+    },
+    {
+     "value": "Other Carer",
+     "active": true
+    },
+    {
+     "value": "Support Worker",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Date_of_Event__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Time_of_Event__c",
+   "type": "time",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Location_of_Event__c",
+   "type": "string",
+   "length": 100,
+   "picklistValues": []
+  },
+  {
+   "name": "Description_of_Event__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Immediate_Action_Taken__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Results_of_Event__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Witness_Details__c",
+   "type": "textarea",
+   "length": 255,
+   "picklistValues": []
+  },
+  {
+   "name": "Report_Recipient__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Reporting_Date__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Format_of_Report__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Phone Call",
+     "active": true
+    },
+    {
+     "value": "In Person",
+     "active": true
+    },
+    {
+     "value": "Slack Message",
+     "active": true
+    },
+    {
+     "value": "Text Message",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Follow_Up_Action_Required__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Involved_Individuals__c",
+   "type": "string",
+   "length": 255,
+   "picklistValues": []
+  },
+  {
+   "name": "Event_Status__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Event Reported",
+     "active": true
+    },
+    {
+     "value": "Management Investigating",
+     "active": true
+    },
+    {
+     "value": "Investigation Completed",
+     "active": true
+    },
+    {
+     "value": "Reported to SIRS",
+     "active": true
+    }
+   ]
+  },
+  {
+   "name": "Events_Prior_to_the_Event__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Report_Recipient_2__c",
+   "type": "reference",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Reporting_Date_2__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Additional_Details__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Staff_Follow_Up__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Review_Date__c",
+   "type": "date",
+   "length": 0,
+   "picklistValues": []
+  },
+  {
+   "name": "Summary_of_Event__c",
+   "type": "string",
+   "length": 75,
+   "picklistValues": []
+  },
+  {
+   "name": "Event_Type__c",
+   "type": "picklist",
+   "length": 255,
+   "picklistValues": [
+    {
+     "value": "Incident",
+     "active": true
+    },
+    {
+     "value": "Complaint",
+     "active": true
+    }
+   ]
+  }
+ ]
+}

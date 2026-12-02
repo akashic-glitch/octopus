@@ -31,82 +31,75 @@ func props(t *testing.T, schema map[string]any, path ...string) map[string]any {
 	return cur
 }
 
+// payloadFields is the field names a type's payload pairs can name.
+func payloadFields(t *testing.T, variant map[string]any) []string {
+	t.Helper()
+	pair := props(t, variant, "payload")["items"].(map[string]any)
+	if !slices.Equal(pair["required"].([]string), []string{"field", "value"}) || pair["additionalProperties"] != false {
+		t.Errorf("pair schema %v", pair)
+	}
+	var out []string
+	for _, f := range props(t, pair, "field")["enum"].([]any) {
+		out = append(out, f.(string))
+	}
+	return out
+}
+
 func TestSchemaFromSourceRegistry(t *testing.T) {
 	types := sourceTypes()
-	if len(types) != 3 || types[0].Key != "CLINICAL_EVENT" || types[1].Key != "CREATE_GOAL" || types[2].Key != "CREATE_RISK" {
-		t.Fatalf("offered %v", types)
+	var keys []string
+	for _, t := range types {
+		keys = append(keys, t.Key)
+	}
+	if !slices.Equal(keys, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
+		t.Fatalf("offered %v", keys)
 	}
 	schema := Schema(types)
 	if _, err := json.Marshal(schema); err != nil {
 		t.Fatal(err)
 	}
 	variants := props(t, schema, "suggestions")["items"].(map[string]any)["anyOf"].([]any)
-	byKey := map[string]map[string]any{}
+	byKey := map[string][]string{}
 	for _, v := range variants {
 		v := v.(map[string]any)
 		key := props(t, v, "actionType")["enum"].([]any)[0].(string)
-		byKey[key] = props(t, v, "payload")
+		byKey[key] = payloadFields(t, v)
 		if v["additionalProperties"] != false {
 			t.Errorf("%s allows extra properties", key)
 		}
 	}
-
-	risk := byKey["CREATE_RISK"]
-	fields := risk["properties"].(map[string]any)
-	for _, owned := range []string{"dateAdded", "assessedBy"} {
-		if _, ok := fields[owned]; ok {
-			t.Errorf("risk schema asks the model for %s", owned)
+	want := map[string]string{
+		"CLINICAL_EVENT":  "category,detail",
+		"CREATE_INCIDENT": "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,incidentType,involvedIndividuals,location,results,summary,witnesses",
+		"CREATE_RISK":     "category,controlMeasures,details,impact,impactedActivity,probability,reviewDate,sensitive,whoIsAtRisk",
+	}
+	for k, w := range want { // never the fields Octopus fills
+		if got := strings.Join(byKey[k], ","); got != w {
+			t.Errorf("%s fields %s", k, got)
 		}
-	}
-	// Every field is required (Anthropic limits optional ones); a field
-	// that's optional in the registry can be empty, a required one can't.
-	if len(risk["required"].([]string)) != len(fields) {
-		t.Errorf("risk required %v", risk["required"])
-	}
-	cat := fields["category"].(map[string]any)
-	if cat["type"] != "array" || !slices.Contains(cat["items"].(map[string]any)["enum"].([]any), any("Falls")) {
-		t.Errorf("risk category %v", cat)
-	}
-	if enum, _ := fields["impact"].(map[string]any)["enum"].([]any); !slices.Contains(enum, any("")) {
-		t.Errorf("optional picklist can't be empty: %v", fields["impact"])
-	}
-	if sens := fields["sensitive"].(map[string]any); sens["type"] != "string" || !slices.Equal(sens["enum"].([]any), []any{"true", "false", ""}) {
-		t.Errorf("optional checkbox %v", sens)
-	}
-
-	event := byKey["CLINICAL_EVENT"]["properties"].(map[string]any)
-	if _, ok := event["reportedBy"]; ok {
-		t.Error("event schema asks for reportedBy")
-	}
-	if !slices.Contains(event["category"].(map[string]any)["enum"].([]any), any("Fall")) {
-		t.Errorf("event category %v", event["category"])
 	}
 }
 
-// Anything that matches the schema, once parsed and given Octopus's own
-// fields, passes the registry's validation: the schema and the validator
-// agree. Each field gets the first allowed value (or a simple one).
+// Every field named in the schema, given a value of the kind the menu asks
+// for, passes the registry's validation once parsed: the schema, the menu
+// and the validator agree. Each field gets the first allowed value (or a
+// simple one).
 func TestSchemaAgreesWithValidation(t *testing.T) {
 	for _, typ := range sourceTypes() {
-		payload := map[string]any{}
-		for key, f := range props(t, typeSchema(typ), "payload")["properties"].(map[string]any) {
-			f := f.(map[string]any)
-			switch f["type"] {
-			case "array":
-				payload[key] = []any{f["items"].(map[string]any)["enum"].([]any)[0]}
+		var payload []any
+		for _, key := range payloadFields(t, typeSchema(typ)) {
+			v := "text"
+			switch typ.Specs[key].Type {
+			case "picklist", "multipicklist":
+				v = typ.AllowedValues(key)[0]
 			case "boolean":
-				payload[key] = true
-			case "integer", "number":
-				payload[key] = 1.0
-			default:
-				if enum, ok := f["enum"].([]any); ok {
-					payload[key] = enum[0]
-				} else if strings.Contains(f["description"].(string), "YYYY-MM-DD") {
-					payload[key] = "2026-11-26"
-				} else {
-					payload[key] = "text"
-				}
+				v = "true"
+			case "int", "double", "currency", "percent":
+				v = "1"
+			case "date":
+				v = "2026-11-26"
 			}
+			payload = append(payload, map[string]any{"field": key, "value": v})
 		}
 		out, _ := json.Marshal(map[string]any{"suggestions": []any{map[string]any{
 			"actionType": typ.Key, "evidence": "e", "rationale": "r", "confidence": 0.5, "payload": payload}}})
@@ -147,16 +140,15 @@ func TestOffered(t *testing.T) {
 		return out
 	}
 	// No risks on file: nothing to update. A required lookup can't be asked for.
-	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_RISK"}) {
+	if got := keys(offered(reg, nil)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK"}) {
 		t.Errorf("offered %v", got)
 	}
 	recs := []suggest.Record{{Handle: "R1", Object: "Risk__c", Summary: "Category: Falls"}}
-	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_RISK", "UPDATE_RISK"}) {
+	if got := keys(offered(reg, recs)); !slices.Equal(got, []string{"CLINICAL_EVENT", "CREATE_GOAL", "CREATE_INCIDENT", "CREATE_RISK", "UPDATE_RISK"}) {
 		t.Errorf("offered with a risk %v", got)
 	}
 	s := typeSchema(&upd)
-	pl := props(t, s, "payload")
-	if !slices.Contains(s["required"].([]string), "target") || len(pl["required"].([]string)) != len(pl["properties"].(map[string]any)) {
+	if !slices.Contains(s["required"].([]string), "target") || len(payloadFields(t, s)) == 0 {
 		t.Errorf("update schema %v", s)
 	}
 }
@@ -169,12 +161,18 @@ func TestPrompts(t *testing.T) {
 		"CLINICAL_EVENT: New clinical event (create a Clinicial_Indicator__c record)",
 		"Fall | ",
 		"[CLIENT] is the client",
+		"CREATE_INCIDENT: New incident (create a Incidents_Complaints__c record)\n  An incident is an event of concern",
+		"  Every fall is an incident. Several falls reported in one record are one incident",
+		"  incidentType (required): one of: Fall | Injury | Emergency | Damage | Medical Event | Near Miss | Other\n",
 	} {
 		if !strings.Contains(sys, want) {
 			t.Errorf("system prompt lacks %q:\n%s", want, sys)
 		}
 	}
-	for _, owned := range []string{"dateAdded", "assessedBy", "reportedBy", "dateReported"} {
+	if strings.Contains(SystemPrompt(sourceTypes()[:1]), "An incident is") {
+		t.Error("incident guidance given without incidents on the menu")
+	}
+	for _, owned := range []string{"dateAdded", "assessedBy", "reportedBy", "dateReported", "reportingStaff"} {
 		if strings.Contains(sys, owned) {
 			t.Errorf("system prompt mentions %s", owned)
 		}
@@ -189,8 +187,8 @@ func TestPrompts(t *testing.T) {
 	if strings.Contains(user, "reassessment") {
 		t.Error("a note called a reassessment")
 	}
-	user = UserMessage(suggest.Input{Text: "Recent Falls Details: Fell.", Kind: "allied health assessment", Form: true, Previous: "2026-08-14"})
-	if !strings.Contains(user, "This is a reassessment. The client's previous allied health assessment is dated 2026-08-14.\n\nThe allied health assessment:\n<record>") {
+	user = UserMessage(suggest.Input{Text: "Recent Falls Details: Fell.", Kind: "allied health assessment", Form: true, Previous: "2026-08-14", Date: "2026-11-30"})
+	if !strings.Contains(user, "The allied health assessment is dated 2026-11-30.\nThis is a reassessment. The client's previous allied health assessment is dated 2026-08-14.\n\nThe allied health assessment:\n<record>") {
 		t.Errorf("reassessment message:\n%s", user)
 	}
 }
@@ -210,7 +208,7 @@ func (f *fakeClient) Complete(_ context.Context, r Request) (Response, error) {
 func TestSuggester(t *testing.T) {
 	reg := registrytest.Registry(registry.ModeShadow)
 	c := &fakeClient{out: `{"suggestions":[{"actionType":"CREATE_RISK","evidence":"[CLIENT] fell.","rationale":"A fall.",
-		"confidence":0.8,"payload":{"category":["Falls","Mobility"],"details":"[CLIENT] fell."}}]}`}
+		"confidence":0.8,"payload":[{"field":"category","value":"Falls; Mobility"},{"field":"details","value":"[CLIENT] fell."}]}]}`}
 	s := &Suggester{Client: c}
 	got, err := s.Suggest(context.Background(), suggest.Input{Text: "[CLIENT] fell.", Types: reg})
 	if err != nil {
@@ -265,16 +263,9 @@ func TestUpdateRiskFromSource(t *testing.T) {
 	if !slices.Contains(upd["required"].([]string), "target") {
 		t.Error("update doesn't require a target")
 	}
-	payload := props(t, upd, "payload")
-	fields := payload["properties"].(map[string]any)
-	if req := payload["required"].([]string); len(req) != len(fields) {
-		t.Errorf("update requires %v", req)
-	}
-	for k, f := range fields { // all present, but each can be empty
-		f := f.(map[string]any)
-		if enum, ok := f["enum"].([]any); ok && !slices.Contains(enum, any("")) {
-			t.Errorf("update field %s can't be empty", k)
-		}
+	fields := map[string]bool{}
+	for _, f := range payloadFields(t, upd) {
+		fields[f] = true
 	}
 	for _, never := range []string{"dateAdded", "assessedBy", "sensitive"} {
 		if _, ok := fields[never]; ok {
@@ -286,22 +277,32 @@ func TestUpdateRiskFromSource(t *testing.T) {
 	}
 }
 
-// The model gives every field; empty ones are dropped, and a checkbox or
-// number asked for as text is turned back.
-func TestParseEmptyFields(t *testing.T) {
+// Values are text: empty ones are dropped, a checkbox or number is turned
+// back, multi-select values are joined as Salesforce stores them, and two
+// different values for one field make the proposal invalid.
+func TestParsePairs(t *testing.T) {
 	reg := registrytest.Registry(registry.ModeShadow)
-	out := `{"suggestions":[{"actionType":"CREATE_RISK","evidence":"e","rationale":"r","confidence":0.5,"payload":{
-	  "details":"Fell.","category":["Falls"],"whoIsAtRisk":"","impact":"","sensitive":"true","impactedActivity":"  ","controlMeasures":""}},
-	  {"actionType":"CREATE_GOAL","evidence":"e","rationale":"r","confidence":0.5,"payload":{"goal":"Walk.","reablement":"false","relatedTo":[]}}]}`
+	out := `{"suggestions":[{"actionType":"CREATE_RISK","evidence":"e","rationale":"r","confidence":0.5,"payload":[
+	  {"field":"details","value":"Fell."},{"field":"category","value":" Falls ;Mobility; "},{"field":"whoIsAtRisk","value":""},
+	  {"field":"sensitive","value":"true"},{"field":"impactedActivity","value":"  "}]},
+	  {"actionType":"CREATE_GOAL","evidence":"e","rationale":"r","confidence":0.5,"payload":[
+	  {"field":"goal","value":"Walk."},{"field":"reablement","value":"false"},{"field":"goal","value":"Walk."}]},
+	  {"actionType":"CLINICAL_EVENT","evidence":"e","rationale":"r","confidence":0.5,"payload":[
+	  {"field":"category","value":"Fall"},{"field":"category","value":"Hospital Admission"},{"field":"detail","value":"x"}]}]}`
 	got, err := parse([]byte(out), reg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	risk, goal := got[0].Payload, got[1].Payload
-	if len(risk) != 3 || risk["details"] != "Fell." || risk["category"] != "Falls" || risk["sensitive"] != true {
+	risk, goal, event := got[0].Payload, got[1].Payload, got[2].Payload
+	if len(risk) != 3 || risk["details"] != "Fell." || risk["category"] != "Falls;Mobility" || risk["sensitive"] != true {
 		t.Errorf("risk payload %v", risk)
 	}
-	if len(goal) != 2 || goal["reablement"] != false {
+	if len(goal) != 2 || goal["reablement"] != false { // the same value twice is fine
 		t.Errorf("goal payload %v", goal)
+	}
+	if _, problems := reg["CLINICAL_EVENT"].ValidatePayload(event); !slices.ContainsFunc(problems, func(p string) bool {
+		return strings.Contains(p, "category (given twice)")
+	}) {
+		t.Errorf("two categories accepted: %v %v", event, problems)
 	}
 }

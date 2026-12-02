@@ -52,6 +52,29 @@ func (t *ActionType) ValidatePayload(payload map[string]any) (map[string]any, []
 	return clean, nil
 }
 
+// ClearInvalid removes values Salesforce would reject from fields a
+// suggestion can do without: optional fields, and every field of an
+// update (leaving one out leaves it unchanged). It returns the keys it
+// cleared, for the practitioner to fill on review. Required fields and
+// unknown keys are left for ValidatePayload to reject.
+//
+// A model gives every value as text, and the schema can't hold it to a
+// picklist's values, so one wrong value shouldn't cost the whole suggestion.
+func (t *ActionType) ClearInvalid(payload map[string]any) []string {
+	var cleared []string
+	for _, k := range t.Keys() {
+		raw, present := payload[k]
+		if !present || isBlank(raw) || (t.FieldMap.Fields[k].Required && !t.IsUpdate()) {
+			continue
+		}
+		if _, ok := Coerce(t.Specs[k], raw); !ok {
+			delete(payload, k)
+			cleared = append(cleared, k)
+		}
+	}
+	return cleared
+}
+
 func isBlank(v any) bool {
 	if v == nil {
 		return true

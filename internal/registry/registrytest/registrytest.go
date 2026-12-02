@@ -97,9 +97,10 @@ func Describe(object string) salesforce.ObjectDescribe {
 // Describes returns every saved describe, keyed by object.
 func Describes() map[string]salesforce.ObjectDescribe {
 	return map[string]salesforce.ObjectDescribe{
-		"Risk__c":                Describe("Risk__c"),
-		"Clinicial_Indicator__c": Describe("Clinicial_Indicator__c"),
-		"Goals__c":               Describe("Goals__c"),
+		"Risk__c":                 Describe("Risk__c"),
+		"Clinicial_Indicator__c":  Describe("Clinicial_Indicator__c"),
+		"Goals__c":                Describe("Goals__c"),
+		"Incidents_Complaints__c": Describe("Incidents_Complaints__c"),
 	}
 }
 
@@ -109,12 +110,12 @@ func RiskRow(mode string) registry.Row { return Row("CREATE_RISK", mode) }
 // RiskDescribe is Risk__c's describe.
 func RiskDescribe() salesforce.ObjectDescribe { return Describe("Risk__c") }
 
-// Registry returns CREATE_RISK, UPDATE_RISK, CREATE_GOAL, UPDATE_GOAL and
-// CLINICAL_EVENT, all in the given mode. It panics if any entry doesn't
+// Registry returns CREATE_RISK, UPDATE_RISK, CREATE_GOAL, UPDATE_GOAL,
+// CLINICAL_EVENT and CREATE_INCIDENT, all in the given mode. It panics if any entry doesn't
 // match its object.
 func Registry(mode string) registry.Registry {
 	reg, problems := registry.Build([]registry.Row{Row("CREATE_RISK", mode), Row("UPDATE_RISK", mode),
-		Row("CREATE_GOAL", mode), Row("UPDATE_GOAL", mode), Row("CLINICAL_EVENT", mode)}, Describes())
+		Row("CREATE_GOAL", mode), Row("UPDATE_GOAL", mode), Row("CLINICAL_EVENT", mode), Row("CREATE_INCIDENT", mode)}, Describes())
 	if len(problems) > 0 {
 		panic(problems)
 	}

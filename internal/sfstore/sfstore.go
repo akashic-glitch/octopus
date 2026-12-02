@@ -286,7 +286,24 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 	if err != nil {
 		return nil, fmt.Errorf("clinical events: %w", err)
 	}
-	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals)+len(events))
+	// Incidents and complaints from the past year, for the same reason.
+	// Many are lodged days after the visit, so a new one may well not be
+	// here yet when its note is read.
+	incidents, err := salesforce.Query[struct {
+		ID        string  `json:"Id"`
+		EventType *string `json:"Event_Type__c"`
+		Type      *string `json:"Incident_Type__c"`
+		Date      *string `json:"Date_of_Event__c"`
+		Status    *string `json:"Event_Status__c"`
+		Summary   *string `json:"Summary_of_Event__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Event_Type__c, Incident_Type__c, Date_of_Event__c, Event_Status__c, Summary_of_Event__c "+
+		"FROM Incidents_Complaints__c "+
+		"WHERE Client_Name__c = %s AND (Date_of_Event__c >= %s OR (Date_of_Event__c = null AND CreatedDate >= LAST_N_MONTHS:%d)) "+
+		"ORDER BY Date_of_Event__c DESC NULLS FIRST, CreatedDate DESC", client, since, eventMonths))
+	if err != nil {
+		return nil, fmt.Errorf("incidents: %w", err)
+	}
+	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals)+len(events)+len(incidents))
 	for _, r := range risks {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Risk: %s (status: %s)", strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))
@@ -329,10 +346,23 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 		}
 		out = append(out, pipeline.ContextRecord{ID: e.ID, Object: "Clinicial_Indicator__c", Summary: b.String()})
 	}
+	for _, i := range incidents {
+		kind := strings.TrimSpace(deref(i.EventType))
+		if kind == "" {
+			kind = "Incident"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%s: %s (date: %s; status: %s)", kind, orNone(i.Type), orNone(i.Date), orNone(i.Status))
+		if v := strings.TrimSpace(deref(i.Summary)); v != "" {
+			fmt.Fprintf(&b, "\nsummary: %s", v)
+		}
+		out = append(out, pipeline.ContextRecord{ID: i.ID, Object: "Incidents_Complaints__c", Summary: b.String()})
+	}
 	return out, nil
 }
 
-// eventMonths is how far back the client context's clinical events go.
+// eventMonths is how far back the client context's clinical events and
+// incidents go.
 const eventMonths = 12
 
 func orNone(s *string) string {

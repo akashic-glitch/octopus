@@ -66,12 +66,15 @@ func (s *Suggester) Suggest(ctx context.Context, in suggest.Input) ([]suggest.Pr
 
 type output struct {
 	Suggestions []struct {
-		ActionType string         `json:"actionType"`
-		Target     string         `json:"target"`
-		Evidence   string         `json:"evidence"`
-		Rationale  string         `json:"rationale"`
-		Confidence float64        `json:"confidence"`
-		Payload    map[string]any `json:"payload"`
+		ActionType string  `json:"actionType"`
+		Target     string  `json:"target"`
+		Evidence   string  `json:"evidence"`
+		Rationale  string  `json:"rationale"`
+		Confidence float64 `json:"confidence"`
+		Payload    []struct {
+			Field string `json:"field"`
+			Value string `json:"value"`
+		} `json:"payload"`
 	} `json:"suggestions"`
 }
 
@@ -83,10 +86,18 @@ func parse(raw []byte, types registry.Registry) ([]suggest.Proposal, error) {
 	props := make([]suggest.Proposal, 0, len(out.Suggestions))
 	for _, o := range out.Suggestions {
 		payload := make(map[string]any, len(o.Payload))
-		for k, v := range o.Payload {
-			if v, ok := payloadValue(types[o.ActionType], k, v); ok {
-				payload[k] = v
+		for _, f := range o.Payload {
+			v, ok := payloadValue(types[o.ActionType], f.Field, f.Value)
+			if !ok {
+				continue
 			}
+			if prev, seen := payload[f.Field]; seen && prev != v {
+				// Two values for one field: the key below isn't in the
+				// field map, so validation drops the proposal.
+				payload[f.Field+" (given twice)"] = true
+				continue
+			}
+			payload[f.Field] = v
 		}
 		props = append(props, suggest.Proposal{
 			ActionType: o.ActionType,
@@ -100,51 +111,35 @@ func parse(raw []byte, types registry.Registry) ([]suggest.Proposal, error) {
 	return props, nil
 }
 
-// payloadValue turns a field from the model's output into a payload value,
-// or reports false for an empty one (the model had nothing for it: see
-// Schema). A checkbox or number asked for as text is turned back.
-func payloadValue(t *registry.ActionType, key string, v any) (any, bool) {
-	switch x := v.(type) {
-	case nil:
+// payloadValue turns a value from the model's output into a payload value,
+// or reports false for an empty one. Every value is text: a checkbox or
+// number is turned back, and multi-select values ("a; b") are joined with
+// ";" as Salesforce stores them. Anything else is for validation to judge.
+func payloadValue(t *registry.ActionType, key, v string) (any, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
 		return nil, false
-	case string:
-		if strings.TrimSpace(x) == "" {
-			return nil, false
+	}
+	if t == nil {
+		return v, true
+	}
+	switch t.Specs[key].Type {
+	case "boolean":
+		if b, err := strconv.ParseBool(v); err == nil {
+			return b, true
 		}
-		if t != nil {
-			switch t.Specs[key].Type {
-			case "boolean":
-				if b, err := strconv.ParseBool(x); err == nil {
-					return b, true
-				}
-			case "int", "double", "currency", "percent":
-				if f, err := strconv.ParseFloat(strings.TrimSpace(x), 64); err == nil {
-					return f, true
-				}
+	case "int", "double", "currency", "percent":
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f, true
+		}
+	case "multipicklist":
+		var parts []string
+		for _, p := range strings.Split(v, ";") {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
 			}
 		}
-	case []any:
-		if len(x) == 0 {
-			return nil, false
-		}
+		return strings.Join(parts, ";"), true
 	}
-	return joinMulti(t, key, v), true // anything else is for validation to judge
-}
-
-// joinMulti turns a multi-select array into "a;b". Anything else is left
-// as it is for validation to judge.
-func joinMulti(t *registry.ActionType, key string, v any) any {
-	arr, ok := v.([]any)
-	if !ok || t == nil || t.Specs[key].Type != "multipicklist" {
-		return v
-	}
-	parts := make([]string, 0, len(arr))
-	for _, x := range arr {
-		s, ok := x.(string)
-		if !ok {
-			return v
-		}
-		parts = append(parts, s)
-	}
-	return strings.Join(parts, ";")
+	return v, true
 }

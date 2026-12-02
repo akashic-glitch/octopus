@@ -24,6 +24,11 @@ const (
 type FieldConfig struct {
 	Field    string `json:"field"`
 	Required bool   `json:"required"`
+	// Values, for a picklist, limits the type to some of the field's
+	// values (CREATE_INCIDENT leaves out Incident_Type__c's "Complaint").
+	// Empty: every active value. Octopus only: Salesforce's apply accepts
+	// any active value, so a practitioner can still choose another.
+	Values []string `json:"values"`
 }
 
 // FieldMap is the parsed Field_Map__c JSON.
@@ -56,7 +61,7 @@ type ActionType struct {
 // (its date, and its author's Staff__c record), in any type whose field map
 // has them. A suggester's value for them is ignored, and a model isn't asked
 // for them.
-var OwnedKeys = []string{"dateAdded", "dateReported", "assessedBy", "reportedBy", "addedBy"}
+var OwnedKeys = []string{"dateAdded", "dateReported", "assessedBy", "reportedBy", "addedBy", "reportingStaff"}
 
 // IsOwned reports whether Octopus fills key itself (see OwnedKeys).
 func IsOwned(key string) bool { return slices.Contains(OwnedKeys, key) }
@@ -218,6 +223,13 @@ func buildOne(r Row, d salesforce.ObjectDescribe) (t *ActionType, errs, warns []
 			fail("field %s.%s not found or not readable by the integration user", r.Target_Object__c, cfg.Field)
 			continue
 		}
+		if len(cfg.Values) > 0 {
+			var w []string
+			f, w = limitValues(f, cfg.Values)
+			for _, v := range w {
+				warns = append(warns, fmt.Sprintf("%s: %s value %q isn't an active picklist value of %s.%s", r.DeveloperName, key, v, r.Target_Object__c, cfg.Field))
+			}
+		}
 		t.Specs[key] = f
 	}
 	// Apex sets defaults through the same coercion, which turns an invalid
@@ -233,6 +245,25 @@ func buildOne(r Row, d salesforce.ObjectDescribe) (t *ActionType, errs, warns []
 		}
 	}
 	return t, errs, warns
+}
+
+// limitValues returns the field with only the listed picklist values
+// active, so the prompt, the schema and validation all offer just those.
+// It also returns any listed value that isn't an active value of the field.
+func limitValues(f salesforce.FieldDescribe, values []string) (salesforce.FieldDescribe, []string) {
+	var missing []string
+	for _, v := range values {
+		if !slices.Contains(active(f), v) {
+			missing = append(missing, v)
+		}
+	}
+	pv := make([]salesforce.PicklistValue, len(f.PicklistValues))
+	for i, v := range f.PicklistValues {
+		v.Active = v.Active && slices.Contains(values, v.Value)
+		pv[i] = v
+	}
+	f.PicklistValues = pv
+	return f, missing
 }
 
 // Coerce checks raw against a field's type the way SuggestionService.coerce

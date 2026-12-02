@@ -146,7 +146,7 @@ func TestSourceRegistryMatchesObjects(t *testing.T) {
 
 func TestSourcesFromRegistry(t *testing.T) {
 	reg := registrytest.Registry(registry.ModeShadow)
-	if len(reg) != 5 {
+	if len(reg) != 6 {
 		t.Fatalf("loaded %d types", len(reg))
 	}
 	notes := reg.For("maica_cc__Participant_Note__c", false)
@@ -157,9 +157,17 @@ func TestSourcesFromRegistry(t *testing.T) {
 	if _, ok := ah["CLINICAL_EVENT"]; ok {
 		t.Error("CLINICAL_EVENT offered for a first assessment")
 	}
-	for _, obj := range []string{"Assessment__c", "HCP_Assessment__c"} {
-		if _, ok := reg.For(obj, true)["CLINICAL_EVENT"]; !ok {
-			t.Errorf("CLINICAL_EVENT not offered for a reassessment (%s)", obj)
+	for _, k := range []string{"CLINICAL_EVENT", "CREATE_INCIDENT"} {
+		if _, ok := notes[k]; !ok {
+			t.Errorf("%s not offered for session notes", k)
+		}
+		if _, ok := ah[k]; ok {
+			t.Errorf("%s offered for a first assessment", k)
+		}
+		for _, obj := range []string{"Assessment__c", "HCP_Assessment__c"} {
+			if _, ok := reg.For(obj, true)[k]; !ok {
+				t.Errorf("%s not offered for a reassessment (%s)", k, obj)
+			}
 		}
 	}
 	for _, k := range []string{"CREATE_RISK", "UPDATE_RISK", "CREATE_GOAL", "UPDATE_GOAL"} {
@@ -170,6 +178,57 @@ func TestSourcesFromRegistry(t *testing.T) {
 	goal := reg["CREATE_GOAL"]
 	if !registry.IsOwned("addedBy") || goal.FieldMap.Fields["addedBy"].Field != "Added_By__c" || goal.FieldMap.Defaults["Status__c"] != "Working Towards" {
 		t.Errorf("CREATE_GOAL %+v", goal.FieldMap)
+	}
+}
+
+// CREATE_INCIDENT offers every incident type but Complaint, and validation
+// holds the model to that.
+func TestIncidentValues(t *testing.T) {
+	inc := registrytest.Registry("")["CREATE_INCIDENT"]
+	got := inc.AllowedValues("incidentType")
+	if slices.Contains(got, "Complaint") || !slices.Contains(got, "Near Miss") || len(got) != 7 {
+		t.Errorf("incident types %v", got)
+	}
+	p := map[string]any{"incidentType": "Complaint", "summary": "Neighbour dispute", "description": "Says the neighbour shouted at her."}
+	if _, errs := inc.ValidatePayload(p); len(errs) == 0 {
+		t.Error("Complaint accepted")
+	}
+	p["incidentType"] = "Other"
+	if _, errs := inc.ValidatePayload(p); len(errs) != 0 {
+		t.Errorf("errors %v", errs)
+	}
+	if !registry.IsOwned("reportingStaff") || inc.FieldMap.Defaults["Event_Type__c"] != "Incident" {
+		t.Errorf("CREATE_INCIDENT %+v", inc.FieldMap)
+	}
+
+	// A listed value the field doesn't have is a warning, not a failure.
+	row := registrytest.Row("CREATE_INCIDENT", registry.ModeShadow)
+	row.Field_Map__c = strings.Replace(row.Field_Map__c, `"Near Miss"`, `"Near Mis"`, 1)
+	_, problems := registry.Build([]registry.Row{row}, registrytest.Describes())
+	if len(problems) != 1 || !strings.Contains(problems[0], `incidentType value "Near Mis"`) {
+		t.Errorf("problems %v", problems)
+	}
+}
+
+// A bad value in an optional field is cleared; in a required one it's left
+// for validation to reject.
+func TestClearInvalid(t *testing.T) {
+	reg := registrytest.Registry("")
+	risk := reg["CREATE_RISK"]
+	p := map[string]any{"details": "Fell.", "category": "Tumbles", "impact": "Dire", "reviewDate": "next week", "probability": ""}
+	if got := risk.ClearInvalid(p); !slices.Equal(got, []string{"impact", "reviewDate"}) {
+		t.Errorf("cleared %v", got)
+	}
+	if _, ok := p["impact"]; ok || p["category"] != "Tumbles" {
+		t.Errorf("payload %v", p)
+	}
+	if _, problems := risk.ValidatePayload(p); len(problems) != 2 { // category invalid, dateAdded missing
+		t.Errorf("problems %v", problems)
+	}
+	upd := reg["UPDATE_RISK"]
+	p = map[string]any{"category": "Tumbles", "details": "More falls."}
+	if got := upd.ClearInvalid(p); !slices.Equal(got, []string{"category"}) {
+		t.Errorf("update cleared %v", got)
 	}
 }
 

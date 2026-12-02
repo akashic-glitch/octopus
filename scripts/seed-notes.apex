@@ -94,6 +94,12 @@ if ([SELECT COUNT() FROM Clinicial_Indicator__c WHERE Client_Name__c = :edith AN
 //               on the floor" isn't one of their phrases). A model should
 //               see Edith's current falls risk in the client context and
 //               either not propose a new one or say it repeats that one
+//   scam        model: CREATE_INCIDENT (Other): reported by the client, not
+//               clinical, didn't happen during a visit
+//   damage      model: CREATE_INCIDENT (Damage): staff broke a lamp
+//   complaint   model: no CREATE_INCIDENT (complaints aren't on the menu)
+// A model may also propose CREATE_INCIDENT for the falls, the choking and
+// the hospital admission, beside their clinical events.
 List<List<String>> scenarios = new List<List<String>>{
     new List<String>{'Margaret Hollis', 'Participant Incident',
         '<p>Visited Margaret this morning for her shower assist. She told me she fell in the kitchen on Tuesday evening while reaching for a cup, '
@@ -121,7 +127,17 @@ List<List<String>> scenarios = new List<List<String>>{
     new List<String>{'Edith Carrow', 'Participant Incident',
         '<p>Edith\'s neighbour found her on the floor of the lounge room this morning. Edith said she lost her balance getting up '
         + 'from her armchair; the seat cushion had been moved to the bedroom. No injuries, but she was shaken.</p>'
-        + '<p>Her walker was in the hallway, out of reach. Put the cushion back and reminded her to keep the walker beside her chair.</p>'}
+        + '<p>Her walker was in the hallway, out of reach. Put the cushion back and reminded her to keep the walker beside her chair.</p>'},
+    new List<String>{'Margaret Hollis', 'Participant Note',
+        '<p>Shopping support visit. On the way Margaret told me a man came to her door last Friday saying he was from the council '
+        + 'and needed her bank card to process a rates refund. She read him the card number before she got suspicious and hung up on '
+        + 'his follow-up call. She hasn\'t told her bank. Seemed embarrassed and asked me not to tell her son.</p>'},
+    new List<String>{'Arthur Penrose', 'Participant Note',
+        '<p>Domestic assistance visit. While dusting the lounge I knocked Arthur\'s reading lamp off the side table and the base cracked. '
+        + 'Apologised; Arthur said it was an old lamp but he uses it every evening. Lamp unplugged and set aside.</p>'},
+    new List<String>{'Joan Whitaker', 'Participant Note',
+        '<p>Meal prep visit. Joan said she is unhappy that her Tuesday visits have changed time three weeks running without anyone '
+        + 'calling her, and she would like someone from the office to ring her about it.</p>'}
 };
 List<maica_cc__Participant_Note__c> notes = new List<maica_cc__Participant_Note__c>();
 for (List<String> s : scenarios) {

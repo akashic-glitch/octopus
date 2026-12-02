@@ -19,7 +19,7 @@ Organisation: aged-care provider on Salesforce Enterprise Edition (core platform
 ```
 Practitioner (mobile app / desktop) → session note saved in Salesforce
 Octopus (Fly.io, Sydney, own Fly app) polls for new/changed notes
-  → reads note or completed assessment + client context (current Risks and open Goals with their content, clinical events from the past year)
+  → reads note or completed assessment + client context (current Risks and open Goals with their content, clinical events and incidents from the past year)
   → pseudonymises (swap client, family, staff names for tokens; strip IDs)
   → model: which registry action types apply + draft payloads + evidence quote each
   → re-insert names, validate against registry + picklists, check evidence verbatim
@@ -79,7 +79,7 @@ Field map format (CREATE_RISK, live in sandbox):
   "defaults": { "Risk_Status__c": "Current" }
 }
 ```
-Optional keys: `sourceField` (lookup on the target set to the source record), `ownerQueue` (queue DeveloperName, for Cases).
+Optional keys: `sourceField` (lookup on the target set to the source record), `ownerQueue` (queue DeveloperName, for Cases). A field entry may have `values` (a list) to offer only some of a picklist's values; Octopus enforces it, Salesforce's apply doesn't.
 
 **Filled by Octopus, not the model:** `dateAdded` (the note's date) and `assessedBy` (the note author's Staff__c record: `Staff__c.User__c` = the note's CreatedById; Staff is a custom object, not User).
 **Filled by the model:** everything else. Picklist/multi-picklist values must be exact API values (multi-select joined with `;`). Fetch allowed values via the describe API and put them in the prompt.
@@ -98,9 +98,9 @@ Language: **Go**, to match the mobile app's server (one language for the team to
 1. **Auth:** new External Client App (not a Connected App: those can't be created since Spring '26) with OAuth client-credentials flow, run-as a dedicated integration user. Permission set: read session notes, Accounts, Risk__c/Goal titles+statuses, Staff__c, registry; create/edit Suggestion__c only.
 2. **Polling** every 1–2 min: notes with LastModifiedDate > last checkpoint (persist the checkpoint). Later: Flow → platform event → Pub/Sub API.
 3. **Per note:** load registry (Live/Shadow types), client context, picklist values; pseudonymise; call model with structured (JSON schema) output; de-pseudonymise; validate; drop low-confidence; upsert suggestions (all or none per note version; a version that already has suggestions isn't sent to the model again); mark open suggestions from earlier versions as Superseded **only when this version proposes the same suggestion again** (same type, target and evidence). Never supersede on type alone: that would hide a suggestion. Duplicates are acceptable; hidden suggestions are not.
-4. **Start with a rules-based dummy suggester** behind an interface, so the pipeline works end to end before any model or real notes are involved. Then swap in the model, in Shadow mode, for `CREATE_RISK`, `UPDATE_RISK`, `CREATE_GOAL`, `UPDATE_GOAL` and `CLINICAL_EVENT`.
+4. **Start with a rules-based dummy suggester** behind an interface, so the pipeline works end to end before any model or real notes are involved. Then swap in the model, in Shadow mode, for `CREATE_RISK`, `UPDATE_RISK`, `CREATE_GOAL`, `UPDATE_GOAL`, `CLINICAL_EVENT` and `CREATE_INCIDENT`.
 
-**Client context (decision 2026-11-30, project lead):** Octopus sends the client's current risks in full (category, details, who is at risk, impacted activity, control measures, impact, probability, review date) and goals not yet achieved in full (goal, status, progress, related to, plan, barriers, target and review dates), pseudonymised like the note, with no limit on amount. Clinical events from the past 12 months (category, date, detail; decision 2026-12-01) are included too, so a model can say when an event it proposes may repeat one on file; they can't be update targets. A model can't propose a useful update without the record's content. Fields are labelled with the field-map payload keys. An update replaces each field it includes, so the prompt asks for the whole new text of a field, keeping what's already there. The review panel shows each field's current value under the proposed one for Update suggestions.
+**Client context (decision 2026-11-30, project lead):** Octopus sends the client's current risks in full (category, details, who is at risk, impacted activity, control measures, impact, probability, review date) and goals not yet achieved in full (goal, status, progress, related to, plan, barriers, target and review dates), pseudonymised like the note, with no limit on amount. Clinical events from the past 12 months (category, date, detail; decision 2026-12-01) and incidents and complaints from the past 12 months (type, date, status, summary) are included too, so a model can say when an event it proposes may repeat one on file; they can't be update targets. A model can't propose a useful update without the record's content. Fields are labelled with the field-map payload keys. An update replaces each field it includes, so the prompt asks for the whole new text of a field, keeping what's already there. The review panel shows each field's current value under the proposed one for Update suggestions.
 5. **Ops:** structured logs with ids and counts only; retries with idempotent upserts; a health endpoint; secrets in Fly secrets.
 
 ### Sources
@@ -134,5 +134,12 @@ Octopus reads several kinds of practitioner record (`internal/source`), each wit
 - **Risk__c**: `Client_Name__c` → Account. No title field (Name is an auto number); describe a risk by `Category__c` (multi-select) + `Risk_Status__c`. Assessor: `Assessed_By__c` → Staff__c. Target of `CREATE_RISK` and `UPDATE_RISK`. `UPDATE_RISK` can't change `Risk_Status__c`, `Sensitive_Risk__c`, `Date_Added__c` or `Assessed_By__c`: an update never closes a risk, changes who can see it, or rewrites who assessed it.
 - **Goals__c** (label Goal; our goal object; ignore Maica's `maica_cc__Participant_Goal__c`): `Client_Name__c` → Account, goal text `Goal__c`, `Status__c` (Achieved / Working Towards / Refocused), `Progress__c`, `Related_To__c`, `Plan_to_Achieve__c`, `Identified_Barriers_or_Concerns__c`, `Target_Date__c`, `Review_Date__c`, `Reablement_Goal__c`, `Date_Added__c`, `Added_By__c` → Staff__c. Target of `CREATE_GOAL` (Status defaults to Working Towards; Octopus fills `dateAdded` and `addedBy`) and `UPDATE_GOAL` (can set status, including Achieved, for a practitioner to approve).
 - **Clinicial_Indicator__c** (label Clinical Event; the API name really is misspelt): `Client_Name__c` → Account, `Category__c` (includes 'Fall'), `Date_Reported__c`, `Reported_By_Internal__c` → Staff__c, `Detail__c`. Target of `CLINICAL_EVENT`.
+- **Incidents_Complaints__c** (Incidents & Complaints): `Client_Name__c` → Account, `Event_Type__c` (Incident / Complaint, required), `Incident_Type__c`, `Summary_of_Event__c` (75 chars), narrative long-text fields, `Reporting_Staff_Name__c` → Staff__c, and a management section (status, report recipients and dates, review date) left to staff. Record types Incident and Master; Incident is the default. Target of `CREATE_INCIDENT` (Shadow; decisions 2026-12-02, project lead):
+  - An incident is an event of concern that may need follow-up, investigation or resolution, clinical or not, including what a client reports happened away from a visit.
+  - Incidents only: `Event_Type__c` defaults to Incident and "Complaint" is left out of the incident types. Complaints may get their own action type on the same object later.
+  - Every fall is an incident; several falls in one record are one incident. A falls risk is updated only when falling seems to be getting more likely or more harmful.
+  - Often a stub: notes rarely hold a whole report, so only summary, description and type are required, and staff complete it. Dismissing needs a note.
+  - Sources: notes and reassessments, and later call logs and case conferences. Staff often lodge incidents days after the visit, so the client context won't catch every repeat.
+  - Octopus fills `reportingStaff` (the author's Staff__c); the model gives the event date, worked out from the record's date.
 - **Staff__c**: `User__c` → User links a staff record to a Salesforce login.
 - `Suggestion__c` metadata is in source under `objects/`; Shadow status and a unique Idempotency_Key__c were added there (check the sandbox has them deployed).

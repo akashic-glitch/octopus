@@ -23,7 +23,10 @@ type Input struct {
 	// Previous is the date of the client's previous assessment of the same
 	// kind, when the record is a reassessment.
 	Previous string
-	Types    registry.Registry // only the types Octopus may propose (Shadow or Live)
+	// Date is the record's own date (yyyy-mm-dd), so a suggester can date
+	// an event the record gives as "on Tuesday".
+	Date  string
+	Types registry.Registry // only the types Octopus may propose (Shadow or Live)
 	// Context is the client's existing records, so a suggester can propose
 	// updates to them and avoid proposing what's already recorded. Empty
 	// unless the pipeline is set to load it.

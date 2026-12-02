@@ -20,6 +20,10 @@ sources (`Sources__c` on the registry). `CLINICAL_EVENT` is for notes and
 reassessments (`Assessment__c:reassessment`): a client's first assessment
 restates their history, so it gets none, and a reassessment is sent with the
 previous assessment's date so the model proposes only events since then.
+`CREATE_INCIDENT` (an Incidents & Complaints record, incidents only) has the
+same sources; it may be a stub for staff to complete, since a note rarely
+holds a whole incident report. Every record is sent with its own date, so
+"on Tuesday" can be turned into an event date.
 
 Current stage: a **rules-based dummy suggester** (`internal/suggest/rules.go`)
 that proposes `CREATE_RISK` when a note mentions a fall, and `CLINICAL_EVENT`
@@ -38,10 +42,13 @@ gave in five seconds), until a model hosted in Australia is
 chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
 Config refuses it with `ALLOW_LIVE`. Each request
 asks for zero data retention, no data collection, `store: false`, and only
-providers that honour the JSON schema. In that schema every payload field is
-required and given empty ("" or []) when the record says nothing about it:
-Anthropic models allow at most 24 optional (and 16 nullable) fields, and
-the five action types have about 30. The production provider still needs
+providers that honour the JSON schema. In that schema a payload is a list of
+field/value pairs (field names per type, values as text), not an object with
+a property per field: Anthropic compiles the schema into a grammar with size
+limits (24 optional fields, and too large a grammar with all seven types).
+Picklist values are listed in the prompt and checked by Octopus; a bad value
+in an optional field is cleared (logged by key) rather than dropping the
+suggestion. The production provider still needs
 privacy officer sign-off.
 Notes are already pseudonymised before any suggester sees them, rules included.
 
@@ -49,8 +56,9 @@ How a note version is handled (`pipeline.Process`):
 1. If Salesforce already has suggestions for this version, the suggester isn't
    asked again (a model could answer differently); only superseding is redone.
 2. Names (client, author) and identifiers become tokens (`internal/pseudo`).
-   With `ClientContext` on, the client's current risks and open goals are
-   listed by handle (R1, R2), never by Id.
+   With `ClientContext` on, the client's current risks and open goals, and
+   clinical events and incidents from the past year, are listed by handle
+   (R1, R2), never by Id.
 3. Proposals are mapped back: evidence is cut from the original note where the
    quote was found, so it's verbatim by construction; handles become Ids; a
    token Octopus didn't issue drops the proposal. Then the registry checks run.
@@ -110,9 +118,9 @@ How a note version is handled (`pipeline.Process`):
      Clinicial_Indicator__c), plus `Risk_Status__c`. The describe call only returns fields the user can
      see, and Octopus won't load a type whose fields it can't check.
    - Create/Edit on `Suggestion__c` (no edit on any target object).
-3. For assessments: the `Octopus_Sources` permission set (in source), read on
-   both assessment objects and every custom field on them, plus Goals__c's
-   fields. Regenerate it with `scripts/gen-sources-permset.py <org>` after
+3. For assessments and incidents: the `Octopus_Sources` permission set (in
+   source), read on both assessment objects and `Incidents_Complaints__c` and
+   every custom field on them, plus Goals__c's fields. Regenerate it with `scripts/gen-sources-permset.py <org>` after
    fields are added (a field the user can't read is silently not sent), then
    deploy it and assign it to the integration user.
 
