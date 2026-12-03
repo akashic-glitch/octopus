@@ -76,7 +76,6 @@ func TestOpenRouter(t *testing.T) {
 	}
 
 	for name, extra := range map[string]map[string]string{
-		"allow live": {"ALLOW_LIVE": "true"},
 		"alias":      {"OPENROUTER_MODEL": "~vendor/model-latest"},
 		"no key":     {"OPENROUTER_API_KEY": ""},
 		"too long":   {"OPENROUTER_MODEL": "vendor/" + strings.Repeat("m", 250)},

@@ -31,8 +31,7 @@ type Config struct {
 
 	// Suggester is SUGGESTER: "rules" (default) or "openrouter".
 	Suggester string
-	// OpenRouter settings, used only with SUGGESTER=openrouter. Never with
-	// ALLOW_LIVE: model suggestions stay Shadow.
+	// OpenRouter settings, used only with SUGGESTER=openrouter.
 	OpenRouterAPIKey    string   // OPENROUTER_API_KEY (a Fly secret)
 	OpenRouterModel     string   // OPENROUTER_MODEL, a pinned slug (no ~alias)
 	OpenRouterProviders []string // OPENROUTER_PROVIDERS, comma-separated, optional
@@ -160,9 +159,6 @@ func Load(getenv func(string) string, now time.Time) (Config, error) {
 		}
 		if !strings.HasPrefix(c.OpenRouterBaseURL, "https://") {
 			errs = append(errs, errors.New("OPENROUTER_BASE_URL must be https://"))
-		}
-		if c.AllowLive {
-			errs = append(errs, errors.New("SUGGESTER=openrouter can't be used with ALLOW_LIVE"))
 		}
 	default:
 		errs = append(errs, errors.New("SUGGESTER: want rules or openrouter"))

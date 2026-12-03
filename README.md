@@ -40,7 +40,8 @@ default, Gemini Flash thought for nearly two minutes and ~16,000 tokens on one
 assessment, past the 90-second timeout, and gave the same answer that `low`
 gave in five seconds), until a model hosted in Australia is
 chosen. OpenRouter has no Australian region; notes reach it pseudonymised.
-Config refuses it with `ALLOW_LIVE`. Each request
+It may be used with `ALLOW_LIVE` (decision 2026-12-02), so Live types are
+written as Pending for practitioners to review. Each request
 asks for zero data retention, no data collection, `store: false`, and only
 providers that honour the JSON schema. In that schema a payload is a list of
 field/value pairs (field names per type, values as text), not an object with
