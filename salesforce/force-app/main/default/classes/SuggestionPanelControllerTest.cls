@@ -137,4 +137,34 @@ private class SuggestionPanelControllerTest {
         Assert.areEqual('DISMISSED', dismissed.outcome, orEmpty(dismissed.message));
         Assert.areEqual(0, SuggestionPanelController.getPanelData(clientId).suggestions.size());
     }
+
+    @IsTest
+    static void referencesShowTheRecordsName() {
+        useTestRegistry();
+        SuggestionService.registryOverride.get(TYPE_KEY).Field_Map__c = '{"fields":{'
+            + '"subject":{"field":"Subject","required":true},'
+            + '"owner":{"field":"OwnerId"}}}';
+        Id clientId = makeClient();
+        makeSuggestion(clientId, '{"subject":"Book OT assessment","owner":"' + UserInfo.getUserId() + '"}');
+
+        SuggestionPanelController.FieldInput owner = SuggestionPanelController.getPanelData(clientId).suggestions[0].fields[1];
+
+        Assert.areEqual('reference', owner.type);
+        Assert.areEqual(UserInfo.getUserId(), owner.value, 'The Id is still what gets applied');
+        Assert.areEqual(UserInfo.getName(), owner.displayValue);
+    }
+
+    @IsTest
+    static void aReferenceThatIsNotAnIdHasNoName() {
+        useTestRegistry();
+        SuggestionService.registryOverride.get(TYPE_KEY).Field_Map__c = '{"fields":{'
+            + '"subject":{"field":"Subject","required":true},'
+            + '"owner":{"field":"OwnerId"}}}';
+        Id clientId = makeClient();
+        makeSuggestion(clientId, '{"subject":"Book OT assessment","owner":"not an id"}');
+
+        SuggestionPanelController.FieldInput owner = SuggestionPanelController.getPanelData(clientId).suggestions[0].fields[1];
+
+        Assert.isNull(owner.displayValue);
+    }
 }

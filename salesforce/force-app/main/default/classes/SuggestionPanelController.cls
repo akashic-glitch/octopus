@@ -21,6 +21,9 @@ public with sharing class SuggestionPanelController {
         // text, textarea, date, datetime, number, checkbox, picklist, multipicklist, reference
         @AuraEnabled public String type;
         @AuraEnabled public String value;
+        // For a reference: the referenced record's name, to show instead of
+        // its Id (null if the reviewer can't see it).
+        @AuraEnabled public String displayValue;
         // For Update suggestions: the target record's value now, so the
         // reviewer can see what the proposed value replaces.
         @AuraEnabled public String currentValue;
@@ -111,6 +114,7 @@ public with sharing class SuggestionPanelController {
             }
             data.suggestions.add(v);
         }
+        nameReferences(data.suggestions);
         data.dismissReasons = options(Suggestion__c.Dismiss_Reason__c.getDescribe());
         return data;
     }
@@ -195,6 +199,78 @@ public with sharing class SuggestionPanelController {
             }
         }
         return result;
+    }
+
+    /**
+     * Fills displayValue on reference fields with the referenced record's
+     * name (a Staff__c record's Name is the person's name), one query per
+     * object, with the reviewer's own sharing and field access. A record they
+     * can't see keeps showing its Id.
+     */
+    private static void nameReferences(List<SuggestionView> views) {
+        Map<Schema.SObjectType, Set<Id>> idsByType = new Map<Schema.SObjectType, Set<Id>>();
+        for (SuggestionView v : views) {
+            for (FieldInput f : v.fields) {
+                Id refId = asId(f);
+                if (refId == null) {
+                    continue;
+                }
+                Schema.SObjectType refType = refId.getSObjectType();
+                if (!idsByType.containsKey(refType)) {
+                    idsByType.put(refType, new Set<Id>());
+                }
+                idsByType.get(refType).add(refId);
+            }
+        }
+
+        Map<Id, String> names = new Map<Id, String>();
+        for (Schema.SObjectType refType : idsByType.keySet()) {
+            String nameField = nameFieldOf(refType);
+            if (nameField == null) {
+                continue;
+            }
+            Set<Id> ids = idsByType.get(refType);
+            List<SObject> records = Database.query(
+                'SELECT Id, ' + nameField + ' FROM ' + refType.getDescribe().getName() + ' WHERE Id IN :ids'
+            );
+            for (SObject r : Security.stripInaccessible(AccessType.READABLE, records).getRecords()) {
+                Object name = r.getPopulatedFieldsAsMap().get(nameField);
+                if (name != null) {
+                    names.put(r.Id, String.valueOf(name));
+                }
+            }
+        }
+
+        for (SuggestionView v : views) {
+            for (FieldInput f : v.fields) {
+                Id refId = asId(f);
+                if (refId != null) {
+                    f.displayValue = names.get(refId);
+                }
+            }
+        }
+    }
+
+    /** A reference field's value as an Id, or null if it isn't one. */
+    private static Id asId(FieldInput f) {
+        if (f.type != 'reference' || String.isBlank(f.value)) {
+            return null;
+        }
+        try {
+            return Id.valueOf(f.value);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String nameFieldOf(Schema.SObjectType refType) {
+        for (Schema.SObjectField field : refType.getDescribe().fields.getMap().values()) {
+            Schema.DescribeFieldResult d = field.getDescribe();
+            if (d.isNameField()) {
+                return d.getName();
+            }
+        }
+        return null;
     }
 
     /**

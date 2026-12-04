@@ -30,6 +30,10 @@ function displayOf(field, value) {
     if (!hasValue(value)) {
         return '';
     }
+    if (field.type === 'reference') {
+        // The record's name when the controller found it; the Id otherwise.
+        return value === field.value && field.displayValue ? field.displayValue : String(value);
+    }
     if (field.type === 'checkbox') {
         return value === true || value === 'true' ? 'Yes' : 'No';
     }

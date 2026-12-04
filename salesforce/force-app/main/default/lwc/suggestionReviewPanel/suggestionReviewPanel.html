@@ -110,7 +110,7 @@
                                             ></lightning-input>
                                         </template>
                                         <template lwc:elseif={field.isReadOnly}>
-                                            <lightning-input label={field.label} value={field.value} readonly></lightning-input>
+                                            <lightning-input label={field.label} value={field.displayValue} readonly></lightning-input>
                                         </template>
                                         <template lwc:else>
                                             <lightning-input
