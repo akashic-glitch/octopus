@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Verdict__c</fullName>
+    <description>Sample review: an admin's judgement of the suggestion, mainly for Shadow ones, which practitioners never see. Verdict By and Verdict At are set when it changes.</description>
+    <inlineHelpText>Was this the right suggestion for the source record? Correct with changes: right idea, but the fields needed editing.</inlineHelpText>
+    <label>Verdict</label>
+    <required>false</required>
+    <trackTrending>false</trackTrending>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>Correct</fullName>
+                <default>false</default>
+                <label>Correct</label>
+            </value>
+            <value>
+                <fullName>Correct with changes</fullName>
+                <default>false</default>
+                <label>Correct with changes</label>
+            </value>
+            <value>
+                <fullName>Wrong</fullName>
+                <default>false</default>
+                <label>Wrong</label>
+            </value>
+            <value>
+                <fullName>Already recorded</fullName>
+                <default>false</default>
+                <label>Already recorded</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

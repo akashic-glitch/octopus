@@ -53,6 +53,7 @@ Source lives in `salesforce/` (Salesforce DX project; deploy with `sf project de
 | Run_Id__c | Text(18) | groups one run on one source version |
 | Idempotency_Key__c | Text, External Id, unique | hash(source id + source version + action type + target + ordinal); the ordinal numbers several suggestions of one type in one version. Always **upsert** on this |
 | Model__c, Prompt_Version__c | Text | for comparing versions |
+| Verdict__c, Verdict_Note__c, Verdict_By__c, Verdict_At__c | | sample review (2026-12-04): an admin's judgement (Correct, Correct with changes, Wrong, Already recorded), mainly of Shadow suggestions, for reports. `SuggestionTrigger` stamps By/At; a verdict never changes Status__c. Permission set `Suggestion_Sample_Review` (view all suggestions, edit the verdict). Octopus doesn't touch them |
 
 ### Suggestion_Action_Type__mdt (the registry)
 The **key is the record's API name (DeveloperName)**, e.g. `CREATE_RISK`; the label ("New risk") is display only. There is no separate key field. Read with SOQL (`getInstance` truncates long text).
@@ -120,7 +121,7 @@ Octopus reads several kinds of practitioner record (`internal/source`), each wit
 - [ ] Before real notes go to a model: test samples of pseudonymised notes and client context with the privacy officer. If names leak in ways that matter, pseudonymise related contacts (AccountContactRelation, which has `Relationship_to_Client__c`) and consider a "relationship word + name" heuristic ("her daughter Jane").
 - [ ] Model provider/region and retention terms (e.g. Claude via AWS Bedrock in Sydney); needs privacy officer sign-off. Until then, OpenRouter is used as an interim measure (see Health information above).
 - [ ] Record the privacy officer's agreement (or not) to the interim OpenRouter arrangement. OpenRouter isn't hosted in Australia, and pseudonymisation is partial: names of family, neighbours and GPs reach the model as written.
-- [ ] Precision/recall bar for moving an action type from Shadow to Live, and who approves it.
+- [ ] Precision/recall bar for moving an action type from Shadow to Live, and who approves it. Precision comes from verdicts on sampled suggestions; recall needs sampling source records (including ones with no suggestions) and noting what was missed, which reports on Suggestion__c can't show and may need its own review layout.
 
 ## Lessons from the Salesforce build
 - Clients are Person Accounts: create test clients with the person-account RecordType + FirstName/LastName; Name can't be set.

@@ -83,4 +83,30 @@ private class SuggestionTriggerHandlerTest {
         update accepted;
         Assert.areEqual(SuggestionService.STATUS_ACCEPTED, statusOf(accepted), 'Unrelated edit keeps status');
     }
+
+    @IsTest
+    static void verdictRecordsWhoAndWhen() {
+        Suggestion__c s = insertWithStatus(SuggestionService.STATUS_SHADOW);
+        update new Suggestion__c(Id = s.Id, Verdict__c = 'Wrong', Verdict_Note__c = 'Not a fall');
+        Suggestion__c got = [SELECT Status__c, Verdict_By__c, Verdict_At__c FROM Suggestion__c WHERE Id = :s.Id];
+        Assert.areEqual(UserInfo.getUserId(), got.Verdict_By__c, 'Verdict By');
+        Assert.isNotNull(got.Verdict_At__c, 'Verdict At');
+        Assert.areEqual(SuggestionService.STATUS_SHADOW, got.Status__c, 'A verdict leaves the status alone');
+
+        update new Suggestion__c(Id = s.Id, Verdict__c = null);
+        got = [SELECT Verdict_By__c, Verdict_At__c FROM Suggestion__c WHERE Id = :s.Id];
+        Assert.isNull(got.Verdict_By__c, 'Cleared verdict clears Verdict By');
+        Assert.isNull(got.Verdict_At__c, 'Cleared verdict clears Verdict At');
+    }
+
+    @IsTest
+    static void otherEditsKeepTheVerdictStamp() {
+        Suggestion__c s = insertWithStatus(SuggestionService.STATUS_SHADOW);
+        update new Suggestion__c(Id = s.Id, Verdict__c = 'Correct');
+        Datetime stamped = [SELECT Verdict_At__c FROM Suggestion__c WHERE Id = :s.Id].Verdict_At__c;
+        update new Suggestion__c(Id = s.Id, Status__c = SuggestionService.STATUS_SUPERSEDED);
+        Suggestion__c got = [SELECT Verdict__c, Verdict_At__c FROM Suggestion__c WHERE Id = :s.Id];
+        Assert.areEqual('Correct', got.Verdict__c, 'Superseding keeps the verdict');
+        Assert.areEqual(stamped, got.Verdict_At__c, 'Superseding keeps Verdict At');
+    }
 }
