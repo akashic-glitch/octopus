@@ -6,6 +6,7 @@ import { notifyRecordUpdateAvailable } from 'lightning/uiRecordApi';
 import getPanelData from '@salesforce/apex/SuggestionPanelController.getPanelData';
 import applySuggestion from '@salesforce/apex/SuggestionPanelController.applySuggestion';
 import dismissSuggestion from '@salesforce/apex/SuggestionPanelController.dismissSuggestion';
+import { diffWords } from './diff';
 
 const INPUT_TYPES = { text: 'text', date: 'date', datetime: 'datetime', number: 'number' };
 
@@ -128,15 +129,31 @@ export default class SuggestionReviewPanel extends NavigationMixin(LightningElem
     }
 
     // For an update, each field also shows the target record's value now,
-    // so the reviewer can see what the proposed value replaces.
+    // so the reviewer can see what the proposed value replaces. A text field
+    // with text already in it shows one merged text instead, with what the
+    // update adds and removes marked: it replaces the whole field, and a
+    // reworded line is easy to miss in two long texts.
     decorateField(field, edits, isUpdate) {
         const value = Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : field.value;
+        const isText = field.type === 'text' || field.type === 'textarea';
+        const showDiff = isUpdate && isText && hasValue(value) && hasValue(field.currentValue)
+            && String(value) !== String(field.currentValue);
+        const changes = showDiff
+            ? diffWords(field.currentValue, value).map((s, i) => ({
+                key: `${field.key}-${i}`,
+                text: s.text,
+                isAdded: s.kind === 'added',
+                isRemoved: s.kind === 'removed'
+            }))
+            : [];
         return {
             ...field,
             value,
             hasValue: hasValue(value),
             displayValue: displayOf(field, value),
-            showCurrent: isUpdate && field.type !== 'reference',
+            showDiff,
+            changes,
+            showCurrent: isUpdate && field.type !== 'reference' && !showDiff,
             currentDisplay: displayOf(field, field.currentValue) || '(blank)',
             isTextarea: field.type === 'textarea',
             isPicklist: field.type === 'picklist',

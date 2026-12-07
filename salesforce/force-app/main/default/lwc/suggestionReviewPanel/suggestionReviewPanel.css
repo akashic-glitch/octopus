@@ -12,3 +12,17 @@
 .current-value {
     margin-top: 0.125rem;
 }
+
+/* An update's changes to a text field. Colour isn't the only cue: added
+   text is bold, removed text struck through. */
+.added {
+    color: #304FFE;
+    text-decoration: none;
+    font-weight: bolder;
+}
+
+.removed {
+    color: #FF1744;
+    text-decoration: line-through;
+    font-weight: bolder;
+}

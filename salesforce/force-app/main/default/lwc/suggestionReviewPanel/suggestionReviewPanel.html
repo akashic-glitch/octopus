@@ -47,7 +47,12 @@
                                     <div key={field.key} class="slds-grid slds-gutters_xx-small slds-m-bottom_xx-small">
                                         <div class="slds-col slds-size_1-of-3 slds-text-color_weak">{field.label}</div>
                                         <div class="slds-col slds-size_2-of-3">
-                                            <div class="field-value">{field.displayValue}</div>
+                                            <template lwc:if={field.showDiff}>
+                                                <div class="field-value"><template for:each={field.changes} for:item="change"><span key={change.key}><template lwc:if={change.isAdded}><ins class="added" title="Added">{change.text}</ins></template><template lwc:elseif={change.isRemoved}><del class="removed" title="Removed">{change.text}</del></template><template lwc:else>{change.text}</template></span></template></div>
+                                            </template>
+                                            <template lwc:else>
+                                                <div class="field-value">{field.displayValue}</div>
+                                            </template>
                                             <template lwc:if={field.showCurrent}>
                                                 <div class="field-value current-value slds-text-color_weak slds-text-body_small">Currently: {field.currentDisplay}</div>
                                             </template>
