@@ -94,12 +94,14 @@ public with sharing class SuggestionService {
         // 4 and 5. Write the record as the user, then record the outcome. All or nothing.
         Savepoint sp = Database.setSavepoint();
         try {
+            String previousJson = null;
             if (record.Id == null) {
                 insert as user record;
             } else {
+                previousJson = previousValues(actionType, record);
                 update as user record;
             }
-            new Bookkeeper().markApplied(s.Id, edited, JSON.serialize(finalPayload), record.Id);
+            new Bookkeeper().markApplied(s.Id, edited, JSON.serialize(finalPayload), previousJson, record.Id);
             return new Result(Outcome.APPLIED, null, record.Id);
         } catch (Exception e) {
             Database.rollback(sp);
@@ -322,6 +324,79 @@ public with sharing class SuggestionService {
         return record;
     }
 
+    /**
+     * For an update: the target's values now of the fields the update is about
+     * to write, keyed by payload key (null for a blank field), as JSON. An
+     * update replaces whole fields, so without this the text it replaced is
+     * gone. Read with the user's own access; a field they can't read is left
+     * out.
+     */
+    private static String previousValues(Suggestion_Action_Type__mdt actionType, SObject record) {
+        Map<String, Object> config = parseObject(actionType.Field_Map__c, 'Field map');
+        Map<String, Object> fieldConfig = (Map<String, Object>) config.get('fields');
+        Map<String, String> keyByField = new Map<String, String>();
+        for (String key : fieldConfig.keySet()) {
+            String apiName = (String) ((Map<String, Object>) fieldConfig.get(key)).get('field');
+            keyByField.put(apiName.toLowerCase(), key);
+        }
+        List<String> fieldNames = new List<String>();
+        for (String apiName : record.getPopulatedFieldsAsMap().keySet()) {
+            if (apiName != 'Id') {
+                fieldNames.add(apiName); // names from the describe (buildRecord), not the registry's text
+            }
+        }
+        if (fieldNames.isEmpty()) {
+            return null;
+        }
+        Id targetId = record.Id;
+        List<SObject> rows = Database.query('SELECT ' + String.join(fieldNames, ', ')
+            + ' FROM ' + record.getSObjectType().getDescribe().getName() + ' WHERE Id = :targetId');
+        rows = Security.stripInaccessible(AccessType.READABLE, rows).getRecords();
+        if (rows.isEmpty()) {
+            return null;
+        }
+        // Queried fields count as populated even when null; stripped ones don't.
+        Map<String, Object> readable = rows[0].getPopulatedFieldsAsMap();
+        Map<String, Object> previous = new Map<String, Object>();
+        for (String apiName : fieldNames) {
+            if (readable.containsKey(apiName)) {
+                previous.put(keyByField.get(apiName.toLowerCase()), readable.get(apiName));
+            }
+        }
+        return fitPrevious(previous);
+    }
+
+    /**
+     * The previous values as JSON, within Previous_Values__c's length: if they
+     * don't all fit, the longest are replaced by a note until they do, so a
+     * very long field never stops a practitioner applying a suggestion.
+     */
+    @TestVisible
+    private static String fitPrevious(Map<String, Object> previous) {
+        Integer limitLength = Suggestion__c.Previous_Values__c.getDescribe().getLength();
+        String serialized = JSON.serialize(previous);
+        while (serialized.length() > limitLength) {
+            String longest = null;
+            Integer longestLength = -1;
+            for (String key : previous.keySet()) {
+                Integer len = JSON.serialize(previous.get(key)).length();
+                if (len > longestLength && previous.get(key) != TOO_LONG) {
+                    longest = key;
+                    longestLength = len;
+                }
+            }
+            if (longest == null) {
+                return null;
+            }
+            previous.put(longest, TOO_LONG);
+            serialized = JSON.serialize(previous);
+        }
+        return serialized;
+    }
+
+    @TestVisible
+    private static final String TOO_LONG = '(not kept: too long)';
+
     private static Schema.SObjectField requireField(Map<String, Schema.SObjectField> fields, String apiName) {
         Schema.SObjectField field = String.isBlank(apiName) ? null : fields.get(apiName);
         if (field == null) {
@@ -427,11 +502,12 @@ public with sharing class SuggestionService {
      */
     private without sharing class Bookkeeper {
 
-        void markApplied(Id suggestionId, Boolean edited, String finalPayloadJson, Id recordId) {
+        void markApplied(Id suggestionId, Boolean edited, String finalPayloadJson, String previousJson, Id recordId) {
             update new Suggestion__c(
                 Id = suggestionId,
                 Status__c = edited ? STATUS_ACCEPTED_WITH_EDITS : STATUS_ACCEPTED,
                 Final_Payload__c = finalPayloadJson,
+                Previous_Values__c = previousJson,
                 Created_Record_Id__c = recordId,
                 Reviewed_By__c = UserInfo.getUserId(),
                 Reviewed_At__c = Datetime.now(),

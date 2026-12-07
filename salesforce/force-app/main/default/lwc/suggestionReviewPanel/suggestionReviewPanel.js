@@ -6,7 +6,7 @@ import { notifyRecordUpdateAvailable } from 'lightning/uiRecordApi';
 import getPanelData from '@salesforce/apex/SuggestionPanelController.getPanelData';
 import applySuggestion from '@salesforce/apex/SuggestionPanelController.applySuggestion';
 import dismissSuggestion from '@salesforce/apex/SuggestionPanelController.dismissSuggestion';
-import { diffWords } from './diff';
+import { changesFor, displayOf, hasValue, isTextField } from 'c/suggestionUtils';
 
 const INPUT_TYPES = { text: 'text', date: 'date', datetime: 'datetime', number: 'number' };
 
@@ -21,33 +21,6 @@ function reduceError(err) {
         return err.body.message;
     }
     return err.message || String(err);
-}
-
-function hasValue(value) {
-    return value !== null && value !== undefined && value !== '';
-}
-
-function displayOf(field, value) {
-    if (!hasValue(value)) {
-        return '';
-    }
-    if (field.type === 'reference') {
-        // The record's name when the controller found it; the Id otherwise.
-        return value === field.value && field.displayValue ? field.displayValue : String(value);
-    }
-    if (field.type === 'checkbox') {
-        return value === true || value === 'true' ? 'Yes' : 'No';
-    }
-    if (field.type === 'picklist' || field.type === 'multipicklist') {
-        return String(value)
-            .split(';')
-            .map((v) => {
-                const option = (field.options || []).find((o) => o.value === v);
-                return option ? option.label : v;
-            })
-            .join(', ');
-    }
-    return String(value);
 }
 
 export default class SuggestionReviewPanel extends NavigationMixin(LightningElement) {
@@ -135,17 +108,9 @@ export default class SuggestionReviewPanel extends NavigationMixin(LightningElem
     // reworded line is easy to miss in two long texts.
     decorateField(field, edits, isUpdate) {
         const value = Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : field.value;
-        const isText = field.type === 'text' || field.type === 'textarea';
-        const showDiff = isUpdate && isText && hasValue(value) && hasValue(field.currentValue)
+        const showDiff = isUpdate && isTextField(field) && hasValue(value) && hasValue(field.currentValue)
             && String(value) !== String(field.currentValue);
-        const changes = showDiff
-            ? diffWords(field.currentValue, value).map((s, i) => ({
-                key: `${field.key}-${i}`,
-                text: s.text,
-                isAdded: s.kind === 'added',
-                isRemoved: s.kind === 'removed'
-            }))
-            : [];
+        const changes = showDiff ? changesFor(field.key, field.currentValue, value) : [];
         return {
             ...field,
             value,

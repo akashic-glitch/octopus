@@ -233,4 +233,45 @@ private class SuggestionServiceTest {
         Assert.isNotNull(applied[0].recordId);
         Assert.areEqual('DISMISSED', dismissed[0].outcome, orEmpty(dismissed[0].message));
     }
+
+    @IsTest
+    static void applyingAnUpdateKeepsTheValuesItReplaced() {
+        useTestRegistry(false);
+        SuggestionService.registryOverride.get(TYPE_KEY).Operation__c = 'Update';
+        Task existing = new Task(Subject = 'Call GP');
+        insert existing;
+        Suggestion__c s = makeSuggestion('{"subject":"Call GP about the fall","due":"2026-12-01"}');
+        s.Target_Record_Id__c = existing.Id;
+        update s;
+
+        SuggestionService.Result res = SuggestionService.apply(s.Id, null, false);
+
+        Assert.areEqual(SuggestionService.Outcome.APPLIED, res.outcome, orEmpty(res.message));
+        Map<String, Object> previous = (Map<String, Object>) JSON.deserializeUntyped(
+            [SELECT Previous_Values__c FROM Suggestion__c WHERE Id = :s.Id].Previous_Values__c);
+        Assert.areEqual('Call GP', previous.get('subject'));
+        Assert.isTrue(previous.containsKey('due'), 'A blank field is kept as blank');
+        Assert.isNull(previous.get('due'));
+        Assert.areEqual('Call GP about the fall', [SELECT Subject FROM Task WHERE Id = :existing.Id].Subject);
+    }
+
+    @IsTest
+    static void applyingACreateKeepsNoPreviousValues() {
+        useTestRegistry(false);
+        Suggestion__c s = makeSuggestion('{"subject":"Book OT assessment"}');
+        SuggestionService.apply(s.Id, null, false);
+        Assert.isNull([SELECT Previous_Values__c FROM Suggestion__c WHERE Id = :s.Id].Previous_Values__c);
+    }
+
+    @IsTest
+    static void previousValuesTooLongDropTheLongestFirst() {
+        Integer limitLength = Suggestion__c.Previous_Values__c.getDescribe().getLength();
+        Map<String, Object> previous = new Map<String, Object>{
+            'long' => 'x'.repeat(limitLength),
+            'short' => 'kept'
+        };
+        Map<String, Object> got = (Map<String, Object>) JSON.deserializeUntyped(SuggestionService.fitPrevious(previous));
+        Assert.areEqual(SuggestionService.TOO_LONG, got.get('long'));
+        Assert.areEqual('kept', got.get('short'));
+    }
 }

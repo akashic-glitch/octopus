@@ -46,7 +46,7 @@ Source lives in `salesforce/` (Salesforce DX project; deploy with `sf project de
 | Source_Version__c | Date/Time | source LastModifiedDate when read; drives the stale check |
 | Target_Record_Id__c | Text(18) | only for Update action types |
 | Proposed_Payload__c | Long text (JSON) | keys = the registry field map's keys |
-| Final_Payload__c, Created_Record_Id__c, Reviewed_By__c, Reviewed_At__c, Dismiss_Reason__c, Dismiss_Note__c, Error__c | | set by Salesforce on review; Octopus doesn't touch |
+| Final_Payload__c, Previous_Values__c, Created_Record_Id__c, Reviewed_By__c, Reviewed_At__c, Dismiss_Reason__c, Dismiss_Note__c, Error__c | | set by Salesforce on review; Octopus doesn't touch. Previous_Values__c (2026-12-07): for an applied update, the target's values just before, of the fields it changed (JSON keyed like the payload; very long values are replaced by a note so apply never fails on length) |
 | Evidence_Quote__c | Long text | verbatim from source |
 | Rationale__c | Text(255) | one line, plain words |
 | Confidence__c | Number 0–1 | |
@@ -88,7 +88,8 @@ Optional keys: `sourceField` (lookup on the target set to the source record), `o
 Apex validation in `apply` rejects: unknown payload keys, missing required fields, inactive picklist values, over-length text. Mirror these checks in Octopus so bad proposals never reach a practitioner.
 
 ### Review surfaces (done)
-- `suggestionReviewPanel` LWC on the client Account page (desktop).
+- `suggestionReviewPanel` LWC on the client Account page (desktop). For an update, text fields show a word diff against the record's current text.
+- `suggestionDetail` LWC ("Suggestion Changes") for the Suggestion record page, any status: proposed values; once applied, what the update changed on the record (from Previous_Values__c) and what the reviewer edited. Shares `c/suggestionUtils` (display helpers, word diff) with the panel. Add it to the page in Lightning App Builder.
 - Invocable actions for the mobile app, called with the practitioner's token:
   `POST /services/data/v64.0/actions/custom/apex/SuggestionApplyAction` and `.../SuggestionDismissAction`.
 

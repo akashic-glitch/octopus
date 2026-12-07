@@ -167,4 +167,49 @@ private class SuggestionPanelControllerTest {
 
         Assert.isNull(owner.displayValue);
     }
+
+    @IsTest
+    static void detailShowsProposedAppliedAndPrevious() {
+        useTestRegistry();
+        SuggestionService.registryOverride.get(TYPE_KEY).Operation__c = 'Update';
+        Id clientId = makeClient();
+        Task existing = new Task(Subject = 'Call GP');
+        insert existing;
+        Suggestion__c s = makeSuggestion(clientId, '{"subject":"Call GP about the fall"}');
+        s.Target_Record_Id__c = existing.Id;
+        update s;
+
+        SuggestionPanelController.SuggestionDetail before = SuggestionPanelController.getSuggestionDetail(s.Id);
+        Assert.isFalse(before.applied);
+        Assert.areEqual('Call GP about the fall', before.fields[0].value);
+
+        SuggestionService.Result res = SuggestionService.apply(s.Id, '{"subject":"Call GP about both falls"}', false);
+        Assert.areEqual(SuggestionService.Outcome.APPLIED, res.outcome, orEmpty(res.message));
+
+        SuggestionPanelController.SuggestionDetail d = SuggestionPanelController.getSuggestionDetail(s.Id);
+        Assert.isTrue(d.applied);
+        Assert.isTrue(d.previousKept);
+        Assert.areEqual(SuggestionService.STATUS_ACCEPTED_WITH_EDITS, d.status);
+        SuggestionPanelController.FieldInput subject = d.fields[0];
+        Assert.areEqual('Call GP about the fall', subject.value, 'proposed');
+        Assert.areEqual('Call GP about both falls', subject.finalValue, 'applied');
+        Assert.isTrue(subject.hasPrevious);
+        Assert.areEqual('Call GP', subject.previousValue, 'before');
+        Assert.isFalse(d.fields[1].hasPrevious, 'due was not changed');
+    }
+
+    @IsTest
+    static void detailOfAShadowSuggestion() {
+        useTestRegistry();
+        Id clientId = makeClient();
+        Suggestion__c s = makeSuggestion(clientId, '{"subject":"Book OT assessment"}');
+        s.Status__c = SuggestionService.STATUS_SHADOW;
+        update s;
+
+        SuggestionPanelController.SuggestionDetail d = SuggestionPanelController.getSuggestionDetail(s.Id);
+
+        Assert.areEqual(SuggestionService.STATUS_SHADOW, d.status);
+        Assert.isFalse(d.applied);
+        Assert.areEqual('Book OT assessment', d.fields[0].value);
+    }
 }

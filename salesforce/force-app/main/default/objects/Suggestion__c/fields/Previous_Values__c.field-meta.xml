@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Previous_Values__c</fullName>
+    <description>Update suggestions: the target record's values, just before the suggestion was applied, of the fields it changed (JSON, keyed like Final_Payload__c; null means blank). Set by SuggestionService.apply. With Proposed and Final Payload it shows before, proposed and applied.</description>
+    <label>Previous Values</label>
+    <length>131072</length>
+    <trackTrending>false</trackTrending>
+    <type>LongTextArea</type>
+    <visibleLines>5</visibleLines>
+</CustomField>

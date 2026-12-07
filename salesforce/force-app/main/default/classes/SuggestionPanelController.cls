@@ -30,6 +30,22 @@ public with sharing class SuggestionPanelController {
         @AuraEnabled public Boolean required;
         @AuraEnabled public Integer maxLength;
         @AuraEnabled public List<Option> options;
+        // Detail view only (getSuggestionDetail): the value applied, and for
+        // an applied update the target's value just before it.
+        @AuraEnabled public String finalValue;
+        @AuraEnabled public String previousValue;
+        @AuraEnabled public Boolean hasPrevious;
+    }
+
+    /** One suggestion with proposed, applied and previous values, for its record page. */
+    public class SuggestionDetail {
+        @AuraEnabled public String actionLabel;
+        @AuraEnabled public String operation;
+        @AuraEnabled public String status;
+        @AuraEnabled public Boolean applied;
+        @AuraEnabled public Boolean previousKept;
+        @AuraEnabled public String error;
+        @AuraEnabled public List<FieldInput> fields;
     }
 
     public class SuggestionView {
@@ -117,6 +133,59 @@ public with sharing class SuggestionPanelController {
         nameReferences(data.suggestions);
         data.dismissReasons = options(Suggestion__c.Dismiss_Reason__c.getDescribe());
         return data;
+    }
+
+    /**
+     * A suggestion's payload described for its record page: each field's
+     * label and type, the proposed value, the value applied, and (for an
+     * applied update) the target's value before. Any status, Shadow included:
+     * it's for admins and sample reviewers as well as practitioners.
+     */
+    @AuraEnabled(cacheable=true)
+    public static SuggestionDetail getSuggestionDetail(Id suggestionId) {
+        List<Suggestion__c> rows = [
+            SELECT Action_Type__c, Status__c, Proposed_Payload__c, Final_Payload__c, Previous_Values__c
+            FROM Suggestion__c WHERE Id = :suggestionId
+        ];
+        SuggestionDetail d = new SuggestionDetail();
+        d.fields = new List<FieldInput>();
+        if (rows.isEmpty()) {
+            d.error = 'Suggestion not found, or you do not have access to it.';
+            return d;
+        }
+        Suggestion__c s = rows[0];
+        d.status = s.Status__c;
+        d.applied = String.isNotBlank(s.Final_Payload__c);
+        d.previousKept = String.isNotBlank(s.Previous_Values__c);
+        Suggestion_Action_Type__mdt t = SuggestionService.actionTypes(new Set<String>{ s.Action_Type__c }).get(s.Action_Type__c);
+        if (t == null) {
+            d.actionLabel = s.Action_Type__c;
+            d.error = 'No action type named ' + s.Action_Type__c + ' is set up in the registry.';
+            return d;
+        }
+        d.actionLabel = String.isNotBlank(t.MasterLabel) ? t.MasterLabel : s.Action_Type__c;
+        d.operation = t.Operation__c;
+        try {
+            d.fields = describeFields(t, s.Proposed_Payload__c, null);
+            Map<String, Object> finalPayload = d.applied
+                ? (Map<String, Object>) JSON.deserializeUntyped(s.Final_Payload__c) : new Map<String, Object>();
+            Map<String, Object> previous = d.previousKept
+                ? (Map<String, Object>) JSON.deserializeUntyped(s.Previous_Values__c) : new Map<String, Object>();
+            for (FieldInput f : d.fields) {
+                Object fin = finalPayload.get(f.key);
+                f.finalValue = fin == null ? null : String.valueOf(fin);
+                f.hasPrevious = previous.containsKey(f.key);
+                Object prev = previous.get(f.key);
+                f.previousValue = prev == null ? null : String.valueOf(prev);
+            }
+            SuggestionView holder = new SuggestionView();
+            holder.fields = d.fields;
+            nameReferences(new List<SuggestionView>{ holder });
+        } catch (Exception e) {
+            d.fields = new List<FieldInput>();
+            d.error = 'This suggestion could not be displayed: ' + e.getMessage();
+        }
+        return d;
     }
 
     @AuraEnabled

@@ -1,0 +1,33 @@
+<template>
+    <lightning-card title={title} icon-name="standard:record_update">
+        <div class="slds-p-horizontal_medium">
+            <template lwc:if={message}>
+                <p class="slds-text-color_error slds-m-bottom_small">{message}</p>
+            </template>
+            <template lwc:if={summary}>
+                <p class="slds-text-color_weak slds-m-bottom_small">{summary}</p>
+            </template>
+            <template for:each={fields} for:item="field">
+                <div key={field.key} class="slds-m-bottom_small">
+                    <div class="slds-text-title_bold">{field.label}</div>
+                    <template for:each={field.views} for:item="view">
+                        <div key={view.key} class="slds-m-top_xx-small">
+                            <template lwc:if={view.title}>
+                                <div class="slds-text-color_weak slds-text-body_small">{view.title}</div>
+                            </template>
+                            <template lwc:if={view.changes}>
+                                <div class="field-value"><template for:each={view.changes} for:item="change"><span key={change.key}><template lwc:if={change.isAdded}><ins class="added" title="Added">{change.text}</ins></template><template lwc:elseif={change.isRemoved}><del class="removed" title="Removed">{change.text}</del></template><template lwc:else>{change.text}</template></span></template></div>
+                            </template>
+                            <template lwc:else>
+                                <div class="field-value">{view.text}</div>
+                            </template>
+                        </div>
+                    </template>
+                </div>
+            </template>
+            <template lwc:if={hasDiffs}>
+                <p class="slds-text-color_weak slds-text-body_small">Changes: <ins class="added">added</ins> <del class="removed">removed</del></p>
+            </template>
+        </div>
+    </lightning-card>
+</template>

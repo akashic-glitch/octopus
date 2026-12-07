@@ -1,7 +1,54 @@
-// Word-level diff between a field's current text and the proposed text, so a
-// reviewer sees exactly what an update would change. An update replaces the
-// whole field, and a reworded line in a long text is easy to miss when the
-// two versions are shown one above the other.
+// Shared by suggestionReviewPanel and suggestionDetail: showing payload
+// values, and a word-level diff between two versions of a text, so a reviewer
+// sees exactly what an update changes. An update replaces the whole field,
+// and a reworded line in a long text is easy to miss when the two versions
+// are shown one above the other.
+
+export function hasValue(value) {
+    return value !== null && value !== undefined && value !== '';
+}
+
+/**
+ * A payload value as the reviewer should read it: Yes/No, picklist labels,
+ * and for a reference the record's name when the controller found it (the
+ * name belongs to field.value, the proposed value).
+ */
+export function displayOf(field, value) {
+    if (!hasValue(value)) {
+        return '';
+    }
+    if (field.type === 'reference') {
+        return value === field.value && field.displayValue ? field.displayValue : String(value);
+    }
+    if (field.type === 'checkbox') {
+        return value === true || value === 'true' ? 'Yes' : 'No';
+    }
+    if (field.type === 'picklist' || field.type === 'multipicklist') {
+        return String(value)
+            .split(';')
+            .map((v) => {
+                const option = (field.options || []).find((o) => o.value === v);
+                return option ? option.label : v;
+            })
+            .join(', ');
+    }
+    return String(value);
+}
+
+/** Text and long-text fields get a word diff; other types are shown whole. */
+export function isTextField(field) {
+    return field.type === 'text' || field.type === 'textarea';
+}
+
+/** Diff segments with keys and flags, ready for a template. */
+export function changesFor(keyPrefix, before, after) {
+    return diffWords(before, after).map((s, i) => ({
+        key: `${keyPrefix}-${i}`,
+        text: s.text,
+        isAdded: s.kind === 'added',
+        isRemoved: s.kind === 'removed'
+    }));
+}
 
 // Above this many cells (changed words before x after), the changed middle
 // is shown as one removed block and one added block instead of word by
