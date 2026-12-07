@@ -233,8 +233,12 @@ func (s *Store) StaffByUser(ctx context.Context, userIDs []string) (map[string]s
 // length (the privacy officer's concern is names, not volume; see CLAUDE.md).
 //
 // Fields are labelled with the payload keys of the field maps (CREATE_RISK
-// and UPDATE_RISK, CREATE_GOAL and UPDATE_GOAL), so the model can tell which
-// key holds which text.
+// and UPDATE_RISK, CREATE_GOAL and UPDATE_GOAL, UPDATE_PROFILE), so the
+// model can tell which key holds which text.
+//
+// The client's profile (fields on their Account) comes last, always, even
+// when it's blank: UPDATE_PROFILE targets it, and a blank field is one a
+// record can fill.
 func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.ContextRecord, error) {
 	client := salesforce.Quote(clientID)
 	risks, err := salesforce.Query[struct {
@@ -303,7 +307,25 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 	if err != nil {
 		return nil, fmt.Errorf("incidents: %w", err)
 	}
-	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals)+len(events)+len(incidents))
+	profile, err := salesforce.Query[struct {
+		ID                    string  `json:"Id"`
+		KeyMedicalInfo        *string `json:"Key_Medical_Info__c"`
+		Medications           *string `json:"Medications__c"`
+		Allergies             *string `json:"Allergies__c"`
+		FunctionalDetails     *string `json:"Functional_Details__c"`
+		MobilityDetails       *string `json:"Mobility_Details__c"`
+		FallsHistory          *string `json:"Falls_History_and_Details__c"`
+		ClinicalIndicators    *string `json:"Clinical_Indicators__c"`
+		CognitionAndWellbeing *string `json:"Cognition_and_Emotional_Wellbeing__c"`
+		WorkerNotes           *string `json:"Support_Considerations__c"`
+		InternalNotes         *string `json:"Special_Considerations__c"`
+	}](ctx, s.Client, fmt.Sprintf("SELECT Id, Key_Medical_Info__c, Medications__c, Allergies__c, Functional_Details__c, "+
+		"Mobility_Details__c, Falls_History_and_Details__c, Clinical_Indicators__c, Cognition_and_Emotional_Wellbeing__c, "+
+		"Support_Considerations__c, Special_Considerations__c FROM Account WHERE Id = %s", client))
+	if err != nil {
+		return nil, fmt.Errorf("profile: %w", err)
+	}
+	out := make([]pipeline.ContextRecord, 0, len(risks)+len(goals)+len(events)+len(incidents)+len(profile))
 	for _, r := range risks {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Risk: %s (status: %s)", strings.ReplaceAll(orNone(r.Category), ";", ", "), orNone(r.Status))
@@ -361,6 +383,30 @@ func (s *Store) ClientContext(ctx context.Context, clientID string) ([]pipeline.
 			fmt.Fprintf(&b, "\nsummary: %s", v)
 		}
 		out = append(out, pipeline.ContextRecord{ID: i.ID, Object: "Incidents_Complaints__c", Summary: b.String()})
+	}
+	for _, p := range profile {
+		var b strings.Builder
+		b.WriteString("Client profile")
+		blank := true
+		for _, f := range []struct {
+			key string
+			val *string
+		}{
+			{"keyMedicalInfo", p.KeyMedicalInfo}, {"medications", p.Medications}, {"allergies", p.Allergies},
+			{"functionalDetails", p.FunctionalDetails}, {"mobilityDetails", p.MobilityDetails},
+			{"fallsHistory", p.FallsHistory}, {"clinicalIndicators", p.ClinicalIndicators},
+			{"cognitionAndWellbeing", p.CognitionAndWellbeing}, {"workerNotes", p.WorkerNotes},
+			{"internalNotes", p.InternalNotes},
+		} {
+			if v := strings.TrimSpace(deref(f.val)); v != "" {
+				fmt.Fprintf(&b, "\n%s: %s", f.key, v)
+				blank = false
+			}
+		}
+		if blank {
+			b.WriteString(" (every field blank)")
+		}
+		out = append(out, pipeline.ContextRecord{ID: p.ID, Object: "Account", Summary: b.String()})
 	}
 	return out, nil
 }

@@ -81,6 +81,19 @@ if ([SELECT COUNT() FROM Clinicial_Indicator__c WHERE Client_Name__c = :edith AN
     );
 }
 
+// Edith has a client profile, filled once, so UPDATE_PROFILE has text to
+// keep: an update should change only what a note changes.
+Account edithProfile = [SELECT Id, Medications__c FROM Account WHERE Id = :edith];
+if (String.isBlank(edithProfile.Medications__c)) {
+    edithProfile.Key_Medical_Info__c = 'Osteoarthritis (both knees). Hypertension. Mild macular degeneration.';
+    edithProfile.Medications__c = 'Paracetamol 665 mg twice daily.\nCoversyl 5 mg each morning.';
+    edithProfile.Allergies__c = 'Penicillin (rash).';
+    edithProfile.Mobility_Details__c = 'Four-wheeled walker indoors and out. Needs a hand rail on the front steps.';
+    edithProfile.Falls_History_and_Details__c = 'Two falls in the past year getting up from low chairs. No falls pendant.';
+    edithProfile.Support_Considerations__c = 'Prefers morning visits. Hard of hearing on the left side: sit on her right.';
+    update edithProfile;
+}
+
 // One note per scenario. What each should produce (rules suggester):
 //   fall        CREATE_RISK + CLINICAL_EVENT (fall)
 //   hospital    CLINICAL_EVENT (hospital admission)
@@ -100,6 +113,11 @@ if ([SELECT COUNT() FROM Clinicial_Indicator__c WHERE Client_Name__c = :edith AN
 //   complaint   model: CREATE_COMPLAINT (relationship Client), no incident
 //   family      model: CREATE_COMPLAINT (relationship Family) passed on by
 //               the worker; no incident
+//   profile     model: UPDATE_PROFILE for Edith: medications (Coversyl and
+//               paracetamol kept, amlodipine added, dizziness flagged),
+//               allergies (Elastoplast added to penicillin), functional or
+//               mobility details (shower chair); perhaps UPDATE_RISK (falls)
+//               for the dizziness
 // A model may also propose CREATE_INCIDENT for the falls, the choking and
 // the hospital admission, beside their clinical events.
 List<List<String>> scenarios = new List<List<String>>{
@@ -143,7 +161,12 @@ List<List<String>> scenarios = new List<List<String>>{
     new List<String>{'Arthur Penrose', 'Participant Note',
         '<p>Social support visit, cafe and a walk by the river. While I was there his daughter Kate rang and asked me to pass on that '
         + 'she is upset the support worker arrived 45 minutes late twice this week and left early on Monday, and no one let them know. '
-        + 'She wants the coordinator to call her.</p><p>Arthur himself said he was not bothered.</p>'}
+        + 'She wants the coordinator to call her.</p><p>Arthur himself said he was not bothered.</p>'},
+    new List<String>{'Edith Carrow', 'Participant Note',
+        '<p>Personal care visit. Edith said her GP started her on amlodipine 5 mg last week for her blood pressure, and she has felt '
+        + 'light-headed when she first gets up in the mornings since. Told her to sit on the edge of the bed for a minute before standing.</p>'
+        + '<p>The red marks on her arm are from the Elastoplast the nurse used on Friday: she says it always does that and she should have said. '
+        + 'She is now using the shower chair the OT delivered and managed her shower seated with supervision only.</p>'}
 };
 List<maica_cc__Participant_Note__c> notes = new List<maica_cc__Participant_Note__c>();
 for (List<String> s : scenarios) {

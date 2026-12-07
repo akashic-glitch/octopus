@@ -1,0 +1,77 @@
+{
+ "name": "Account",
+ "fields": [
+  {
+   "name": "Id",
+   "type": "id",
+   "length": 18,
+   "picklistValues": []
+  },
+  {
+   "name": "Name",
+   "type": "string",
+   "length": 255,
+   "picklistValues": []
+  },
+  {
+   "name": "Key_Medical_Info__c",
+   "type": "textarea",
+   "length": 32000,
+   "picklistValues": []
+  },
+  {
+   "name": "Medications__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Allergies__c",
+   "type": "textarea",
+   "length": 255,
+   "picklistValues": []
+  },
+  {
+   "name": "Functional_Details__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Mobility_Details__c",
+   "type": "textarea",
+   "length": 2000,
+   "picklistValues": []
+  },
+  {
+   "name": "Falls_History_and_Details__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Clinical_Indicators__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Cognition_and_Emotional_Wellbeing__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Special_Considerations__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  },
+  {
+   "name": "Support_Considerations__c",
+   "type": "textarea",
+   "length": 32768,
+   "picklistValues": []
+  }
+ ]
+}

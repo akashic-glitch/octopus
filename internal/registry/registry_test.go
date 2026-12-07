@@ -146,7 +146,7 @@ func TestSourceRegistryMatchesObjects(t *testing.T) {
 
 func TestSourcesFromRegistry(t *testing.T) {
 	reg := registrytest.Registry(registry.ModeShadow)
-	if len(reg) != 7 {
+	if len(reg) != 8 {
 		t.Fatalf("loaded %d types", len(reg))
 	}
 	notes := reg.For("maica_cc__Participant_Note__c", false)
@@ -170,10 +170,18 @@ func TestSourcesFromRegistry(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"CREATE_RISK", "UPDATE_RISK", "CREATE_GOAL", "UPDATE_GOAL"} {
+	for _, k := range []string{"CREATE_RISK", "UPDATE_RISK", "CREATE_GOAL", "UPDATE_GOAL", "UPDATE_PROFILE"} {
 		if _, ok := ah[k]; !ok {
 			t.Errorf("%s not offered for assessments", k)
 		}
+		if _, ok := reg.For("HCP_Assessment__c", false)[k]; !ok {
+			t.Errorf("%s not offered for SAH assessments", k)
+		}
+	}
+	profile := reg["UPDATE_PROFILE"]
+	if !profile.IsUpdate() || profile.TargetObject != "Account" || profile.Specs["workerNotes"].Name != "Support_Considerations__c" ||
+		profile.Specs["allergies"].Length != 255 {
+		t.Errorf("UPDATE_PROFILE %+v", profile)
 	}
 	goal := reg["CREATE_GOAL"]
 	if !registry.IsOwned("addedBy") || goal.FieldMap.Fields["addedBy"].Field != "Added_By__c" || goal.FieldMap.Defaults["Status__c"] != "Working Towards" {

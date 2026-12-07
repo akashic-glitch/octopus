@@ -23,7 +23,10 @@ previous assessment's date so the model proposes only events since then.
 `CREATE_INCIDENT` and `CREATE_COMPLAINT` (both Incidents & Complaints
 records, told apart by Event Type) have the same sources; either it may be a stub for staff to complete, since a note rarely
 holds a whole incident report. Every record is sent with its own date, so
-"on Tuesday" can be turned into an event date.
+"on Tuesday" can be turned into an event date. `UPDATE_PROFILE` updates the
+client profile fields on the client's Account (medications, allergies,
+mobility and so on) from any source; the profile is always in the client
+context, so the model changes only what the record changes.
 
 Current stage: a **rules-based dummy suggester** (`internal/suggest/rules.go`)
 that proposes `CREATE_RISK` when a note mentions a fall, and `CLINICAL_EVENT`
@@ -46,7 +49,7 @@ asks for zero data retention, no data collection, `store: false`, and only
 providers that honour the JSON schema. In that schema a payload is a list of
 field/value pairs (field names per type, values as text), not an object with
 a property per field: Anthropic compiles the schema into a grammar with size
-limits (24 optional fields, and too large a grammar with all seven types).
+limits (24 optional fields, and too large a grammar with seven types as objects).
 Picklist values are listed in the prompt and checked by Octopus; a bad value
 in an optional field is cleared (logged by key) rather than dropping the
 suggestion. The production provider still needs
@@ -57,9 +60,9 @@ How a note version is handled (`pipeline.Process`):
 1. If Salesforce already has suggestions for this version, the suggester isn't
    asked again (a model could answer differently); only superseding is redone.
 2. Names (client, author) and identifiers become tokens (`internal/pseudo`).
-   With `ClientContext` on, the client's current risks and open goals, and
-   clinical events and incidents from the past year, are listed by handle
-   (R1, R2), never by Id.
+   With `ClientContext` on, the client's current risks and open goals, their
+   profile, and clinical events and incidents from the past year, are listed
+   by handle (R1, R2), never by Id.
 3. Proposals are mapped back: evidence is cut from the original note where the
    quote was found, so it's verbatim by construction; handles become Ids; a
    token Octopus didn't issue drops the proposal. Then the registry checks run.
@@ -121,7 +124,8 @@ How a note version is handled (`pipeline.Process`):
    - Create/Edit on `Suggestion__c` (no edit on any target object).
 3. For assessments and incidents: the `Octopus_Sources` permission set (in
    source), read on both assessment objects and `Incidents_Complaints__c` and
-   every custom field on them, plus Goals__c's fields. Regenerate it with `scripts/gen-sources-permset.py <org>` after
+   every custom field on them, plus Goals__c's fields and the client profile
+   fields on Account. Regenerate it with `scripts/gen-sources-permset.py <org>` after
    fields are added (a field the user can't read is silently not sent), then
    deploy it and assign it to the integration user.
 
