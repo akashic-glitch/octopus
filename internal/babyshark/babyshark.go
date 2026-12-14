@@ -62,11 +62,12 @@ type Summariser interface {
 	PromptVersion() string // likewise
 }
 
-// Classifications is the fixed list a summary's classification comes from.
-// A placeholder until the real list is agreed.
+// Classifications is the fixed list a summary's classification comes from:
+// the global value set Call_Classification in Salesforce, which must have
+// the same values. A placeholder until the real list is agreed.
 var Classifications = []string{"Clinical", "Scheduling", "Feedback", "Other"}
 
-// MaxSummaryChars caps a summary: a long text area holds 32,768.
+// MaxSummaryChars caps a summary: Call_Summary__c holds 32,768.
 const MaxSummaryChars = 32000
 
 // ErrBadSummary is returned for a summary that's empty, too long or has a

@@ -1,0 +1,31 @@
+<template>
+    <template lwc:if={hasSummaries}>
+        <lightning-card title="Call summary (AI)" icon-name="standard:call">
+            <div class="slds-p-horizontal_medium">
+                <template for:each={summaries} for:item="s">
+                    <div key={s.callLogId} class="call">
+                        <div class="heading">
+                            <template lwc:if={s.classification}>
+                                <lightning-badge label={s.classification}></lightning-badge>
+                            </template>
+                            <template lwc:if={several}>
+                                <span class="slds-text-body_small slds-text-color_weak">
+                                    Call at
+                                    <lightning-formatted-date-time value={s.timeOfCall} year="numeric" month="short"
+                                        day="numeric" hour="2-digit" minute="2-digit"></lightning-formatted-date-time>
+                                </span>
+                            </template>
+                        </div>
+                        <p class="summary">
+                            <lightning-formatted-text value={s.summary}></lightning-formatted-text>
+                        </p>
+                        <p class="slds-text-body_small slds-text-color_weak">
+                            Written by AI from the call transcript, not checked by a person.
+                            <a href={s.url}>Call log</a>
+                        </p>
+                    </div>
+                </template>
+            </div>
+        </lightning-card>
+    </template>
+</template>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Call_Classification__c</fullName>
+    <description>What the call was about, as Baby Shark classifies it. Labels and sorts calls; never decides whether Octopus reads one.</description>
+    <inlineHelpText>Written by Baby Shark from the call transcript. Generated, not checked by a person.</inlineHelpText>
+    <label>Call Classification (AI)</label>
+    <required>false</required>
+    <trackHistory>false</trackHistory>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetName>Call_Classification</valueSetName>
+    </valueSet>
+</CustomField>
