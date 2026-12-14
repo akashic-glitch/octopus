@@ -85,6 +85,15 @@ suggestion logic.
 | `internal/pseudo` | names and identifiers to tokens and back; evidence mapped back by position |
 | `internal/text` | rich text → plain text, verbatim evidence checks |
 | `internal/checkpoint` | a poller's state persisted to a file (Fly volume) |
+| `internal/safeerr` | errors described for logs without record content; whether a retry may work |
+
+Baby Shark only (see CLAUDE.md):
+
+| Package | What it does |
+|---|---|
+| `cmd/babyshark` | settings, wiring, health endpoint; deployed with `fly.babyshark.toml` |
+| `internal/babyshark` | call-log query, the poller and its per-call state, dummy summariser, dry-run writer |
+| `internal/babyshark/dialpad` | Dialpad transcripts |
 
 Octopus only:
 

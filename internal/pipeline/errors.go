@@ -1,13 +1,11 @@
 package pipeline
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 
-	"octopus/internal/salesforce"
+	"octopus/internal/safeerr"
 )
 
 // WriteError is returned when Salesforce rejects some records in a write.
@@ -42,44 +40,15 @@ func Transient(err error) bool {
 	if errors.As(err, &we) {
 		return true
 	}
-	var ae *salesforce.APIError
-	if errors.As(err, &ae) {
-		return salesforce.IsTransient(ae)
-	}
-	var oe *salesforce.OAuthError
-	var ne net.Error
-	return errors.As(err, &oe) || errors.As(err, &ne) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	return safeerr.Transient(err)
 }
 
-// SafeError describes err for logs without any record content: API errors
-// are reduced to status and code, because their messages can echo values.
+// SafeError describes err for logs without any record content (see
+// safeerr.Describe).
 func SafeError(err error) string {
-	if err == nil {
-		return ""
-	}
-	var ae *salesforce.APIError
-	if errors.As(err, &ae) {
-		return fmt.Sprintf("salesforce %d %s", ae.Status, ae.Code)
-	}
-	var oe *salesforce.OAuthError
-	if errors.As(err, &oe) {
-		return fmt.Sprintf("salesforce oauth %d %s", oe.Status, oe.Code)
-	}
 	var we *WriteError
 	if errors.As(err, &we) {
 		return we.Error()
 	}
-	var ne net.Error
-	if errors.As(err, &ne) {
-		if ne.Timeout() {
-			return "network timeout"
-		}
-		return "network error"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "deadline exceeded"
-	}
-	// Other errors are Octopus's own; they're built without record content.
-	return err.Error()
+	return safeerr.Describe(err)
 }

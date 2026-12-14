@@ -1,0 +1,50 @@
+# Baby Shark: summarises Dialpad call logs for Octopus. Its own Fly app,
+# separate from Octopus (its own integration user and the Dialpad key, which
+# Octopus must never hold). No inbound traffic: no [http_service].
+#
+# One-time setup (not done yet):
+#   fly apps create babyshark
+#   fly volumes create babyshark_data --region syd --size 1 -c fly.babyshark.toml
+#   fly secrets set -c fly.babyshark.toml SF_LOGIN_URL=https://<my-domain>.my.salesforce.com \
+#                   SF_CLIENT_ID=... SF_CLIENT_SECRET=... DIALPAD_API_KEY=...
+#   fly deploy -c fly.babyshark.toml --ha=false
+#
+# SF_CLIENT_ID/SECRET are Baby Shark's own External Client App, running as
+# its own integration user, not Octopus's.
+#
+# Run exactly ONE machine (keep --ha=false): the state file on this machine's
+# volume is the only record of which calls are pending or done.
+
+app = 'babyshark'
+primary_region = 'syd'
+
+[build]
+  [build.args]
+    CMD = 'babyshark'
+
+[env]
+  STATE_DIR = '/data'
+  POLL_INTERVAL = '2m'
+  LOG_LEVEL = 'info'
+
+[mounts]
+  source = 'babyshark_data'
+  destination = '/data'
+
+[[restart]]
+  policy = 'always'
+
+[checks]
+  [checks.health]
+    type = 'http'
+    port = 8080
+    path = '/healthz'
+    method = 'get'
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '30s'
+
+[[vm]]
+  memory = '256mb'
+  cpu_kind = 'shared'
+  cpus = 1

@@ -1,0 +1,96 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// config is Baby Shark's settings, from the environment. The Salesforce
+// settings have the same names as Octopus's, but Baby Shark signs in as its
+// own integration user (its own External Client App), with its own values.
+type config struct {
+	SFLoginURL     string        // SF_LOGIN_URL: the org's My Domain URL
+	SFClientID     string        // SF_CLIENT_ID
+	SFClientSecret string        // SF_CLIENT_SECRET
+	SFAPIVersion   string        // SF_API_VERSION, default v64.0
+	DialpadAPIKey  string        // DIALPAD_API_KEY (a Fly secret; reaches every recorded call)
+	DialpadBaseURL string        // DIALPAD_BASE_URL, default https://dialpad.com
+	PollInterval   time.Duration // POLL_INTERVAL, default 2m
+	Overlap        time.Duration // OVERLAP, default 15m: each cycle re-reads this far back
+	RetryDelay     time.Duration // RETRY_DELAY, default 5m: between asks for a transcript
+	TranscriptWait time.Duration // TRANSCRIPT_WAIT, default 24h: then a call is marked unavailable
+	Keep           time.Duration // KEEP, default 720h: how long finished calls are remembered
+	MaxAttempts    int           // MAX_ATTEMPTS, default 5
+	StateDir       string        // STATE_DIR, default /data: holds calls.json
+	StartFrom      time.Time     // START_FROM (RFC 3339), used only with no saved state; default now
+	HTTPAddr       string        // HTTP_ADDR, default :8080
+	LogLevel       string        // LOG_LEVEL: debug, info (default), warn, error
+}
+
+func loadConfig(getenv func(string) string, now time.Time) (config, error) {
+	var errs []error
+	get := func(key, def string) string {
+		if v := strings.TrimSpace(getenv(key)); v != "" {
+			return v
+		}
+		return def
+	}
+	required := func(key string) string {
+		v := get(key, "")
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is required", key))
+		}
+		return v
+	}
+	duration := func(key, def string) time.Duration {
+		d, err := time.ParseDuration(get(key, def))
+		if err != nil || d <= 0 {
+			errs = append(errs, fmt.Errorf("%s: want a positive duration like 90s", key))
+		}
+		return d
+	}
+	c := config{
+		SFLoginURL:     strings.TrimRight(required("SF_LOGIN_URL"), "/"),
+		SFClientID:     required("SF_CLIENT_ID"),
+		SFClientSecret: required("SF_CLIENT_SECRET"),
+		SFAPIVersion:   get("SF_API_VERSION", "v64.0"),
+		DialpadAPIKey:  required("DIALPAD_API_KEY"),
+		DialpadBaseURL: strings.TrimRight(get("DIALPAD_BASE_URL", "https://dialpad.com"), "/"),
+		PollInterval:   duration("POLL_INTERVAL", "2m"),
+		Overlap:        duration("OVERLAP", "15m"),
+		RetryDelay:     duration("RETRY_DELAY", "5m"),
+		TranscriptWait: duration("TRANSCRIPT_WAIT", "24h"),
+		Keep:           duration("KEEP", "720h"),
+		StateDir:       get("STATE_DIR", "/data"),
+		StartFrom:      now,
+		HTTPAddr:       get("HTTP_ADDR", ":8080"),
+		LogLevel:       get("LOG_LEVEL", "info"),
+	}
+	n, err := strconv.Atoi(get("MAX_ATTEMPTS", "5"))
+	if err != nil || n <= 0 {
+		errs = append(errs, errors.New("MAX_ATTEMPTS: want a positive integer"))
+	}
+	c.MaxAttempts = n
+	if c.SFLoginURL != "" && !strings.HasPrefix(c.SFLoginURL, "https://") {
+		errs = append(errs, errors.New("SF_LOGIN_URL must be an https:// My Domain URL"))
+	}
+	if !strings.HasPrefix(c.DialpadBaseURL, "https://") {
+		errs = append(errs, errors.New("DIALPAD_BASE_URL must be https://"))
+	}
+	if c.Keep < c.TranscriptWait || c.Keep < c.Overlap {
+		// A call forgotten while it can still be read again would be
+		// summarised again.
+		errs = append(errs, errors.New("KEEP: must be at least TRANSCRIPT_WAIT and OVERLAP"))
+	}
+	if v := get("START_FROM", ""); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			errs = append(errs, errors.New("START_FROM: want RFC 3339, e.g. 2026-12-01T00:00:00Z"))
+		}
+		c.StartFrom = t
+	}
+	return c, errors.Join(errs...)
+}
