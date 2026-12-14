@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"octopus/internal/llm"
 	"octopus/internal/model"
 	"octopus/internal/pipeline"
 	"octopus/internal/sfstore"
@@ -141,16 +142,16 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 	return nil
 }
 
-// capturingClient is a model.Client that records the request and answers
+// capturingClient is an llm.Client that records the request and answers
 // with no suggestions.
-type capturingClient struct{ req *model.Request }
+type capturingClient struct{ req *llm.Request }
 
 func (c *capturingClient) Model() string { return "preview" }
 
-func (c *capturingClient) Complete(_ context.Context, req model.Request) (model.Response, error) {
+func (c *capturingClient) Complete(_ context.Context, req llm.Request) (llm.Response, error) {
 	c.req = &req
 	out, _ := json.Marshal(map[string]any{"suggestions": []any{}})
-	return model.Response{Output: out}, nil
+	return llm.Response{Output: out}, nil
 }
 
 // readOnly is a store that never writes, and reports no existing

@@ -5,18 +5,21 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"octopus/internal/source"
 )
+
+type cursor struct {
+	Version time.Time
+	ID      string
+}
 
 func TestRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	f := File{Path: filepath.Join(dir, "sub", "checkpoint.json")}
+	f := File[cursor]{Path: filepath.Join(dir, "sub", "checkpoint.json")}
 
 	if _, ok, err := f.Load(); ok || err != nil {
 		t.Fatalf("empty: ok=%v err=%v", ok, err)
 	}
-	want := source.Cursor{Version: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), ID: "a01000000000001AAA"}
+	want := cursor{Version: time.Date(2026, 11, 26, 1, 2, 3, 0, time.UTC), ID: "a01000000000001AAA"}
 	if err := f.Save(want); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +34,7 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestCorruptFile(t *testing.T) {
-	f := File{Path: filepath.Join(t.TempDir(), "checkpoint.json")}
+	f := File[cursor]{Path: filepath.Join(t.TempDir(), "checkpoint.json")}
 	os.WriteFile(f.Path, []byte("{"), 0o600)
 	if _, _, err := f.Load(); err == nil {
 		t.Error("want error for a corrupt checkpoint, not a silent restart")

@@ -1,0 +1,58 @@
+Field Label,Field Name,Data Type
+Agent Name,Dialpad__AgentName__c,Text Area(255)
+Ai Action Items,Dialpad__Ai_Action_Items_RichText__c,Rich Text Area(32768)
+Ai Call Purpose,Dialpad__AI_Call_Purpose__c,Text(255)
+Ai CSAT,Dialpad__AI_CSAT__c,"Number(18, 0)"
+Ai Outcome,Dialpad__AI_Outcome__c,Text(255)
+Ai Playbook Adherence,Dialpad__AI_Playbook_Adherence__c,"Percent(18, 0)"
+Ai Playbook Details,Dialpad__AI_Playbook_Details__c,Rich Text Area(32768)
+Ai Playbook Name,Dialpad__AI_Playbook_Name__c,Text Area(255)
+Ai Summary,Dialpad__Ai_Summary_RichText__c,Rich Text Area(131072)
+Call Disposition,Dialpad__CallDisposition__c,Text(255)
+Call Disposition (Picklist),Dialpad__Call_Disposition_Picklist__c,Picklist (Multi-Select)
+Call disposition notes,Dialpad__CallDispositionNotes__c,Text Area(255)
+Call Duration(In Seconds),Dialpad__CallDurationInSeconds__c,"Number(8, 0)"
+Call End Time,Dialpad__Call_End_Time__c,Date/Time
+Call From,Dialpad__CallFrom__c,Text Area(255)
+Call ID,Dialpad__CallId__c,Text(32)
+Call Log Number,Name,Auto Number
+Call Logged,Dialpad__Call_Logged__c,Checkbox
+Call Quality Rating,Dialpad__CallQualityRating__c,"Number(2, 2)"
+Call Recording URL,Dialpad__Call_Recording_URL__c,Text(255)
+Call To,Dialpad__CallTo__c,Text Area(255)
+Call Type,Dialpad__CallType__c,Text(255)
+Comments,Dialpad__Comments__c,Long Text Area(32000)
+Connected Duration,Dialpad__ConnectedDuration__c,"Number(5, 2)"
+Created By,CreatedById,Lookup(User)
+CSAT Score,Dialpad__CSAT_Score__c,"Number(5, 2)"
+Dialing Duration,Dialpad__DialingDuration__c,"Number(5, 2)"
+Dialpad Agents,Dialpad__Dialpad_Agents__c,Lookup(Dialpad Agents)
+Dialpad Call Center,Dialpad__Dialpad_Call_Center__c,Lookup(Dialpad Call Center)
+Dialpad Call Log,Dialpad__IsDialpadCallLog__c,Checkbox
+Dialpad List,Dialpad__Dialpad_List__c,Lookup(Dialpad List)
+Due Date,Dialpad__ActivityDate__c,Date
+Email,Dialpad__Email__c,Email
+Hold Duration,Dialpad__HoldDuration__c,"Number(8, 0)"
+Hourly Breakup,Dialpad__Hourly_Breakup_rpt__c,Formula (Text)
+Last Modified By,LastModifiedById,Lookup(User)
+Linked Task ID,Dialpad__Linked_Task_ID__c,Text(18)
+Object,Dialpad__LinkedObject__c,Formula (Text)
+Object Name,Dialpad__ObjectName__c,Text Area(255)
+Owner,OwnerId,"Lookup(User,Group)"
+Parent Object ID,Dialpad__ParentObjectId__c,Text(255)
+Phone,Dialpad__Phone__c,Phone
+Phone Number,Dialpad__PhoneNumber__c,Text(50)
+Priority,Dialpad__Priority__c,Text(255)
+Quality Call,Dialpad__Quality_Call__c,Checkbox
+Queued Duration,Dialpad__QueuedDuration__c,"Number(5, 2)"
+Related Object IDs,Dialpad__RelatedObjectIds__c,Text Area(255)
+Ringing Duration,Dialpad__RingingDuration__c,"Number(5, 2)"
+Routing Duration,Dialpad__RoutingDuration__c,"Number(5, 2)"
+Status,Dialpad__Status__c,Text(255)
+Subject,Dialpad__Subject__c,Text(255)
+Target Name,Dialpad__TargetName__c,Text Area(255)
+Task Subtype,Dialpad__TaskSubtype__c,Text(255)
+Time in Hours,Dialpad__Time_in_Hours_rpt__c,Formula (Number)
+Time of Call,Dialpad__Time_of_Call__c,Date/Time
+Type,Dialpad__Type__c,Text(255)
+Validated Call,Dialpad__isValidatedCall__c,Checkbox

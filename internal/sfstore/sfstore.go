@@ -15,6 +15,7 @@ import (
 	"octopus/internal/registry"
 	"octopus/internal/salesforce"
 	"octopus/internal/source"
+	"octopus/internal/text"
 )
 
 const (
@@ -158,7 +159,7 @@ func (s *Store) toNote(r noteRow) (source.Record, error) {
 	}
 	n := source.Record{Spec: source.Notes, ID: r.ID, Name: r.Name, AuthorID: r.CreatedByID, Version: lm, LastModified: lm}
 	if r.Notes != nil {
-		n.Text = source.PlainText(*r.Notes)
+		n.Text = text.PlainText(*r.Notes)
 	}
 	if r.Contact != nil {
 		n.ClientID = deref(r.Contact.AccountID)

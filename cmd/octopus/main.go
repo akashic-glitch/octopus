@@ -18,10 +18,12 @@ import (
 
 	"octopus/internal/checkpoint"
 	"octopus/internal/config"
+	"octopus/internal/llm"
 	"octopus/internal/model"
 	"octopus/internal/pipeline"
 	"octopus/internal/salesforce"
 	"octopus/internal/sfstore"
+	"octopus/internal/source"
 	"octopus/internal/suggest"
 )
 
@@ -90,7 +92,7 @@ func run() error {
 
 	var suggester suggest.Suggester = suggest.DefaultRules()
 	if cfg.Suggester == "openrouter" {
-		suggester = &model.Suggester{Client: &model.OpenRouter{
+		suggester = &model.Suggester{Client: &llm.OpenRouter{
 			HTTP:      &http.Client{Timeout: 120 * time.Second}, // the suggester's own timeout is shorter
 			BaseURL:   cfg.OpenRouterBaseURL,
 			APIKey:    cfg.OpenRouterAPIKey,
@@ -117,7 +119,7 @@ func run() error {
 			Source:      src,
 			Store:       store,
 			Processor:   processor,
-			Checkpoints: checkpoint.File{Path: filepath.Join(cfg.CheckpointDir, src.Object+".json")},
+			Checkpoints: checkpoint.File[source.Cursor]{Path: filepath.Join(cfg.CheckpointDir, src.Object+".json")},
 			Interval:    cfg.PollInterval,
 			Settle:      cfg.SettleDelay,
 			StartFrom:   cfg.StartFrom,

@@ -9,6 +9,7 @@ import (
 
 	"octopus/internal/salesforce"
 	"octopus/internal/source"
+	"octopus/internal/text"
 )
 
 // A cut-down SAH assessment describe: generic labels, a phone number, a
@@ -62,7 +63,7 @@ func TestFormFieldsAndLabels(t *testing.T) {
 
 func TestRenderForm(t *testing.T) {
 	fields := formFields(assessments[source.SAHAssessments.Object], sahFields)
-	text := renderForm(fields, formLabels(fields), map[string]any{
+	form := renderForm(fields, formLabels(fields), map[string]any{
 		"Assessment_Date__c":                "2026-11-30",
 		"Lives_Alone__c":                    "Yes",
 		"Lives_Alone_Support_Required__c":   "Daily phone check.\n\n\nNeighbour has a key.",
@@ -79,11 +80,11 @@ func TestRenderForm(t *testing.T) {
 		"Primary Contact Name: Susan Whitaker\n\n" +
 		"Key Medical Info: Type 2 diabetes.\nHip replacement 2024.\n\n" +
 		"Concerns: Vision; Hearing"
-	if text != want {
-		t.Errorf("text:\n%s\n--- want:\n%s", text, want)
+	if form != want {
+		t.Errorf("text:\n%s\n--- want:\n%s", form, want)
 	}
-	if !source.WithinOneField(text, "Lives Alone Support Required: Daily phone check. Neighbour has a key.") ||
-		source.WithinOneField(text, "Lives Alone: Yes Lives Alone Support Required") {
+	if !text.WithinOneField(form, "Lives Alone Support Required: Daily phone check. Neighbour has a key.") ||
+		text.WithinOneField(form, "Lives Alone: Yes Lives Alone Support Required") {
 		t.Error("fields aren't separated as evidence checks expect")
 	}
 }

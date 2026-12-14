@@ -11,6 +11,7 @@ import (
 
 	"octopus/internal/salesforce"
 	"octopus/internal/source"
+	"octopus/internal/text"
 )
 
 // assessment is how one assessment object maps onto a source.Record. Both
@@ -134,7 +135,7 @@ func formValue(f salesforce.FieldDescribe, raw any) string {
 		return strconv.FormatFloat(v, 'f', -1, 64)
 	case string:
 		if f.HTMLFormatted {
-			v = source.PlainText(v)
+			v = text.PlainText(v)
 		}
 		if f.Type == "multipicklist" {
 			v = strings.ReplaceAll(v, ";", "; ")

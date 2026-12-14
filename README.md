@@ -35,7 +35,7 @@ the author's Staff__c record (`assessedBy`, `reportedBy`) itself. Every
 suggestion is written as **Shadow** unless `ALLOW_LIVE=true` *and* the type's
 Mode is Live.
 
-The model suggester (`internal/model`) can run through **OpenRouter**
+The model suggester (`internal/model`, calling a model through `internal/llm`) can run through **OpenRouter**
 (`SUGGESTER=openrouter`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` = a pinned
 slug, optional `OPENROUTER_PROVIDERS`, `MODEL_MAX_TOKENS`, default 16384, which
 includes any thinking, and `MODEL_REASONING_EFFORT`, default `low`: left to its
@@ -75,19 +75,29 @@ How a note version is handled (`pipeline.Process`):
 
 ## Layout
 
+Shared with Baby Shark (see CLAUDE.md): keep these free of Octopus's
+suggestion logic.
+
+| Package | What it does |
+|---|---|
+| `internal/salesforce` | REST client (copied from vc-server) + client-credentials token source, sObject Collections, describe |
+| `internal/llm` | provider-neutral model `Client` and OpenRouter; `llmtest` has a fake |
+| `internal/pseudo` | names and identifiers to tokens and back; evidence mapped back by position |
+| `internal/text` | rich text → plain text, verbatim evidence checks |
+| `internal/checkpoint` | a poller's state persisted to a file (Fly volume) |
+
+Octopus only:
+
 | Package | What it does |
 |---|---|
 | `cmd/octopus` | wiring, health endpoint (`GET /healthz`) |
 | `internal/config` | settings from env |
-| `internal/salesforce` | REST client (copied from vc-server) + client-credentials token source, sObject Collections, describe |
 | `internal/sfstore` | the Salesforce queries and writes the pipeline needs; `assessments.go` renders an assessment as a form |
 | `internal/pipeline` | one poller per source (checkpoint, retries) and per-record processing (validate, upsert, supersede) |
 | `internal/registry` | `Suggestion_Action_Type__mdt` + describe; payload validation mirroring `SuggestionService.apply` |
 | `internal/suggest` | `Suggester` interface and the dummy rules |
-| `internal/pseudo` | names and identifiers to tokens and back; evidence mapped back by position |
-| `internal/model` | model suggester: schema and prompt from the registry, provider-neutral `Client`; `modeltest` has a fake |
-| `internal/source` | the sources and the `Record` each becomes, rich text → plain text, verbatim evidence checks |
-| `internal/checkpoint` | cursor persisted to a file (Fly volume) |
+| `internal/model` | model suggester: schema and prompt from the registry |
+| `internal/source` | the sources and the `Record` each becomes |
 
 ## Settings
 

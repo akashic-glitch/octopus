@@ -1,18 +1,22 @@
-// Package model is the suggester that asks a language model. It's provider
-// neutral: a Client sends one request and returns JSON matching the schema.
-// OpenRouter (openrouter.go) is wired in until a model hosted in Australia
-// is chosen. The modeltest package has a fake for tests.
+// Package llm sends one request to a language model and returns JSON
+// matching the request's schema. It's provider neutral: OpenRouter
+// (openrouter.go) is wired in until a model hosted in Australia is chosen.
+// The llmtest package has a fake for tests. Octopus (internal/model) and
+// Baby Shark both use it.
 //
-// What the model sees is built from the registry (see Schema and
-// SystemPrompt), so it can only choose from the menu of action types and
-// their active picklist values. Its output is untrusted: the pipeline maps
-// it back from tokens and validates it before anything is written.
-package model
+// Requests and responses carry health information: never log them.
+package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
+
+// ErrBadOutput is returned when the model's output isn't the JSON the schema
+// asked for. It's not transient (a retry counts against the record), and it
+// says nothing about the output itself, which is health information.
+var ErrBadOutput = errors.New("model output doesn't match the schema")
 
 // Request is one call to the model. System and User hold health
 // information (pseudonymised): never log them.

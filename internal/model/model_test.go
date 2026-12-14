@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"octopus/internal/llm"
 	"octopus/internal/registry"
 	"octopus/internal/registry/registrytest"
 	"octopus/internal/salesforce"
@@ -69,10 +70,10 @@ func TestSchemaFromSourceRegistry(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"CLINICAL_EVENT":  "category,detail",
-		"CREATE_INCIDENT": "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,incidentType,involvedIndividuals,location,results,summary,witnesses",
+		"CLINICAL_EVENT":   "category,detail",
+		"CREATE_INCIDENT":  "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,incidentType,involvedIndividuals,location,results,summary,witnesses",
 		"CREATE_COMPLAINT": "dateOfEvent,description,eventsPrior,followUpRequired,immediateAction,involvedIndividuals,relationship,summary",
-		"CREATE_RISK":     "category,controlMeasures,details,impact,impactedActivity,probability,reviewDate,sensitive,whoIsAtRisk",
+		"CREATE_RISK":      "category,controlMeasures,details,impact,impactedActivity,probability,reviewDate,sensitive,whoIsAtRisk",
 	}
 	for k, w := range want { // never the fields Octopus fills
 		if got := strings.Join(byKey[k], ","); got != w {
@@ -200,13 +201,13 @@ func TestPrompts(t *testing.T) {
 type fakeClient struct {
 	out  string
 	err  error
-	reqs []Request
+	reqs []llm.Request
 }
 
 func (f *fakeClient) Model() string { return "fake-model" }
-func (f *fakeClient) Complete(_ context.Context, r Request) (Response, error) {
+func (f *fakeClient) Complete(_ context.Context, r llm.Request) (llm.Response, error) {
 	f.reqs = append(f.reqs, r)
-	return Response{Output: []byte(f.out)}, f.err
+	return llm.Response{Output: []byte(f.out)}, f.err
 }
 
 func TestSuggester(t *testing.T) {
@@ -231,9 +232,9 @@ func TestSuggester(t *testing.T) {
 		t.Errorf("bad output: %v", err)
 	}
 
-	c.err = &Error{Status: 529, Kind: "overloaded", Retryable: RetryableStatus(529)}
+	c.err = &llm.Error{Status: 529, Kind: "overloaded", Retryable: llm.RetryableStatus(529)}
 	_, err = s.Suggest(context.Background(), suggest.Input{Text: "x", Types: reg})
-	var me *Error
+	var me *llm.Error
 	if !errors.As(err, &me) || !me.Transient() || err.Error() != "model 529 overloaded" {
 		t.Errorf("provider error: %v", err)
 	}

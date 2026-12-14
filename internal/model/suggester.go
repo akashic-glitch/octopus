@@ -1,25 +1,31 @@
+// Package model is Octopus's suggester that asks a language model, through
+// an llm.Client.
+//
+// What the model sees is built from the registry (see Schema and
+// SystemPrompt), so it can only choose from the menu of action types and
+// their active picklist values. Its output is untrusted: the pipeline maps
+// it back from tokens and validates it before anything is written.
 package model
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
 
+	"octopus/internal/llm"
 	"octopus/internal/registry"
 	"octopus/internal/suggest"
 )
 
-// ErrBadOutput is returned when the model's output isn't the JSON the schema
-// asked for. It's not transient (a retry counts against the note), and it
-// says nothing about the output itself, which is health information.
-var ErrBadOutput = errors.New("model output doesn't match the schema")
+// ErrBadOutput is llm.ErrBadOutput: the model's output isn't the JSON the
+// schema asked for.
+var ErrBadOutput = llm.ErrBadOutput
 
 // Suggester asks a model for proposals. It implements suggest.Suggester.
 type Suggester struct {
-	Client    Client
+	Client    llm.Client
 	Timeout   time.Duration // per call; default 90s
 	MaxTokens int           // default 16384 (reasoning models count their thinking in it)
 }
@@ -52,7 +58,7 @@ func (s *Suggester) Suggest(ctx context.Context, in suggest.Input) ([]suggest.Pr
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	resp, err := s.Client.Complete(ctx, Request{
+	resp, err := s.Client.Complete(ctx, llm.Request{
 		System:    SystemPrompt(types),
 		User:      UserMessage(in),
 		Schema:    Schema(types),

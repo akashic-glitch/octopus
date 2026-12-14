@@ -1,5 +1,6 @@
-// Package checkpoint persists how far the poller has got, so a restart
-// carries on where it left off.
+// Package checkpoint persists a poller's state (how far it has got, and for
+// Baby Shark the calls waiting on a transcript) as JSON in a file, so a
+// restart carries on where it left off.
 package checkpoint
 
 import (
@@ -8,17 +9,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"octopus/internal/source"
 )
 
-// File stores the cursor as JSON in a file (on a Fly volume in production).
-type File struct {
+// File stores a value of type T as JSON in a file (on a Fly volume in
+// production). Octopus stores a source.Cursor.
+type File[T any] struct {
 	Path string
 }
 
-// Load returns the saved cursor, or ok=false if none has been saved yet.
-func (f File) Load() (c source.Cursor, ok bool, err error) {
+// Load returns the saved value, or ok=false if none has been saved yet.
+func (f File[T]) Load() (c T, ok bool, err error) {
 	raw, err := os.ReadFile(f.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, false, nil
@@ -32,9 +32,9 @@ func (f File) Load() (c source.Cursor, ok bool, err error) {
 	return c, true, nil
 }
 
-// Save writes the cursor atomically: a crash leaves the old or the new
-// cursor, never a partial file.
-func (f File) Save(c source.Cursor) error {
+// Save writes the value atomically: a crash leaves the old or the new
+// value, never a partial file.
+func (f File[T]) Save(c T) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return err

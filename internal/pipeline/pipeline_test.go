@@ -13,13 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"octopus/internal/llm/llmtest"
 	"octopus/internal/model"
-	"octopus/internal/model/modeltest"
 	"octopus/internal/registry"
 	"octopus/internal/registry/registrytest"
 	"octopus/internal/salesforce"
 	"octopus/internal/source"
 	"octopus/internal/suggest"
+	"octopus/internal/text"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -618,7 +619,7 @@ func TestProcessPseudonymises(t *testing.T) {
 		t.Fatalf("counts %+v", c)
 	}
 	s := store.upserted[0]
-	if s.Evidence != "Mary Smith fell in the bathroom; Will Rose helped." || !source.ContainsVerbatim(n.Text, s.Evidence) {
+	if s.Evidence != "Mary Smith fell in the bathroom; Will Rose helped." || !text.ContainsVerbatim(n.Text, s.Evidence) {
 		t.Errorf("evidence %q", s.Evidence)
 	}
 	// A token comes back as the first form of the name the note used.
@@ -706,7 +707,7 @@ func TestProcessWithModel(t *testing.T) {
 	n := note("a01000000000001AAA", t0, "Mary Smith slipped in the shower; Will Rose found her.\nRang Tom on 0412 345 678.")
 	n.ClientFirstName, n.ClientLastName, n.AuthorFirstName, n.AuthorLastName = "Mary", "Smith", "Will", "Rose"
 	store := &fakeStore{context: []ContextRecord{{ID: "a0R000000000001AAA", Object: "Risk__c", Summary: "Risk: Falls (status: Current)"}}}
-	fake := &modeltest.Fake{Respond: modeltest.Returns(map[string]any{"suggestions": []any{
+	fake := &llmtest.Fake{Respond: llmtest.Returns(map[string]any{"suggestions": []any{
 		map[string]any{"actionType": "CLINICAL_EVENT", "evidence": "[CLIENT] slipped in the shower; [STAFF_1] found her.",
 			"rationale": "[CLIENT] had a fall.", "confidence": 0.85,
 			"payload": []any{map[string]any{"field": "category", "value": "Fall"},

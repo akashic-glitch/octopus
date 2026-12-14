@@ -15,6 +15,7 @@ import (
 	"octopus/internal/registry"
 	"octopus/internal/source"
 	"octopus/internal/suggest"
+	"octopus/internal/text"
 )
 
 // octopusOwned fills registry.OwnedKeys from the source record; anything a
@@ -354,9 +355,9 @@ func (p *Processor) build(n source.Record, prop suggest.Proposal, reg registry.R
 	}
 	evidence := strings.TrimSpace(prop.Evidence)
 	switch {
-	case !source.ContainsVerbatim(n.Text, evidence):
+	case !text.ContainsVerbatim(n.Text, evidence):
 		problems = append(problems, "evidence not found verbatim in the source")
-	case n.Form && !source.WithinOneField(n.Text, evidence):
+	case n.Form && !text.WithinOneField(n.Text, evidence):
 		problems = append(problems, "evidence spans more than one field")
 	}
 	rationale := truncate(strings.TrimSpace(prop.Rationale), rationaleMax)

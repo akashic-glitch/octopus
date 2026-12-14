@@ -116,12 +116,48 @@ Octopus reads several kinds of practitioner record (`internal/source`), each wit
   - The integration user reads them through the `Octopus_Sources` permission set, generated from the objects' describes by `scripts/gen-sources-permset.py`: regenerate it when fields are added, or new fields are silently not sent.
 - An assessment is a **reassessment** when the client has an earlier assessment of the same object (by CreatedDate) that isn't a Draft; ones from before Status__c existed are blank, and count. Its date (`Assessment_Date__c`, else CreatedDate) goes to the model as the previous assessment's date.
 - Each record carries two times: its **version** (the poll position and the identity of what was handled: LastModifiedDate for notes, `Completed_At__c` for assessments; "already handled" matches on `Run_Id__c`, a hash of record Id and version) and its **LastModifiedDate when read**, written as `Source_Version__c` for Salesforce's stale check.
-- Later sources: call logs, case conferences, perhaps Slack messages. Care plans are client-facing S-Docs reports, not records, and out of scope for now.
+- Later sources: call logs, case conferences, perhaps Slack messages, prepared by Baby Shark (below). Care plans are client-facing S-Docs reports, not records, and out of scope for now.
+
+## Baby Shark
+
+**Decision 2026-12-14** (after the management demo): Baby Shark is a companion service that prepares sparse, unstructured records for Octopus: it fetches them (call transcripts from Dialpad first; case conferences and perhaps Slack later), summarises and classifies them, and writes the result back to Salesforce. Octopus then reads Baby Shark's output as one of its sources. They never talk directly; Salesforce is the hub.
+
+**One repo, two programs.** Baby Shark is `cmd/babyshark` in this repo and Go module, sharing packages with Octopus rather than copying them, so a fix to pseudonymisation or the Salesforce client reaches both. It is deployed separately:
+- its own Fly app (Sydney) and volume, one machine, like Octopus;
+- its own External Client App, integration user and permission set;
+- the Dialpad API key only in Baby Shark's Fly secrets (it gives access to every recorded call).
+
+Why not inside Octopus: Baby Shark writes directly to records, and Octopus's integration user can't write anything but `Suggestion__c`. That limit is enforced by Salesforce, not our code, and must stay. Keeping them apart also means Dialpad outages or rate limits can't hold up notes and assessments.
+
+**Shared packages** (nothing specific to either service goes in them): `internal/salesforce`, `internal/llm` (model client, OpenRouter; `llmtest` fake), `internal/pseudo`, `internal/text` (rich text → plain text, verbatim checks), `internal/checkpoint` (`File[T]`: any JSON state). Octopus only: `config`, `source`, `sfstore`, `pipeline`, `registry`, `suggest`, `model`. Baby Shark's own packages go under `internal/babyshark/`. Splitting the shared Salesforce/model settings out of `internal/config` is still to do.
+
+**Rules for Baby Shark:**
+- It writes only to fields it owns (summary, classification, model and prompt version), never to fields a person wrote (a Task's Subject or Description), and never creates clinical records. A rerun replaces only its own output.
+- **Classification never decides what Octopus reads.** Octopus reads every record Baby Shark has processed; a classification labels and sorts but doesn't filter, or a model would be deciding something isn't an incident (see *Never suppress*).
+- **Evidence comes from what was said, not the summary.** A model's summary isn't the source, so Octopus checks evidence quotes against the transcript. Where the transcript lives for that is an open question below.
+- Same health-information rules as Octopus: never log transcripts, summaries or payloads; pseudonymise before the model; zero retention on every request; classifications come from a fixed list and are validated before writing.
+
+**Call logs** (`Dialpad__Call_Log__c`, fields in `salesforce/Dialpad__Call_Log__c.csv`): joins Dialpad's call (`Dialpad__CallId__c`), the record it's about (`Dialpad__ParentObjectId__c`, an Account or Contact: check which for Person Account clients) and the Task the call is logged under (`Dialpad__Linked_Task_ID__c`). Relevant logs:
+```sql
+WHERE SystemModstamp > %s
+  AND Dialpad__ParentObjectId__c != null
+  AND Dialpad__Linked_Task_ID__c != null
+  AND Dialpad__CallDurationInSeconds__c >= 60
+  AND Dialpad__ObjectName__c != 'Anonymous'
+  AND (NOT Dialpad__Subject__c LIKE '%%Missed%%')
+ORDER BY SystemModstamp
+```
+- Checkpoint on **SystemModstamp**, not `Dialpad__Time_of_Call__c`: the log is created after the call ends and the Account or Task link may be filled in later, so a checkpoint on the call's start time would miss logs that arrive or get linked late. Each cycle re-reads the last 15 minutes; results are keyed on the call ID, so reading a log twice does no harm.
+- Waiting for the transcript is separate from the checkpoint: a log can qualify before Dialpad has finished the transcript. Baby Shark keeps a small per-call state (pending, done, unavailable) with retries; a call waiting for its transcript doesn't hold the checkpoint back and isn't dropped when it falls out of the query window. "Done" should also be readable from Salesforce (Baby Shark's output is filled in), so a lost volume doesn't mean redoing calls.
+- Baby Shark's own writes to the log or Task bump SystemModstamp; the per-call state stops that re-processing a call.
+- Dialpad already writes its own AI fields to the log (`Dialpad__Ai_Summary_RichText__c`, `Dialpad__Ai_Action_Items_RichText__c`, `Dialpad__AI_Call_Purpose__c`, `Dialpad__AI_Outcome__c`). Their quality is poor and they can't be customised, which is why Baby Shark exists: it makes its own summary and classification from the transcript and doesn't use Dialpad's.
 
 ## Open questions
 - [ ] Before real notes go to a model: test samples of pseudonymised notes and client context with the privacy officer. If names leak in ways that matter, pseudonymise related contacts (AccountContactRelation, which has `Relationship_to_Client__c`) and consider a "relationship word + name" heuristic ("her daughter Jane").
 - [ ] Model provider/region and retention terms (e.g. Claude via AWS Bedrock in Sydney); needs privacy officer sign-off. Until then, OpenRouter is used as an interim measure (see Health information above).
 - [ ] Record the privacy officer's agreement (or not) to the interim OpenRouter arrangement. OpenRouter isn't hosted in Australia, and pseudonymisation is partial: names of family, neighbours and GPs reach the model as written.
+- [ ] Baby Shark: does the interim OpenRouter arrangement cover call transcripts? People on calls are often family, GPs or pharmacists, so far more third-party names reach the model than from notes; check Dialpad's recording and transcription consent wording too. Needs the privacy officer.
+- [ ] Baby Shark: where the transcript lives so Octopus can check evidence against it (a restricted field in Salesforce, which puts health information in a new place, or fetched from Dialpad by Octopus, which gives Octopus the Dialpad key), and which fields Baby Shark writes to on Task.
 - [ ] Precision/recall bar for moving an action type from Shadow to Live, and who approves it. Precision comes from verdicts on sampled suggestions; recall needs sampling source records (including ones with no suggestions) and noting what was missed, which reports on Suggestion__c can't show and may need its own review layout.
 
 ## Lessons from the Salesforce build
