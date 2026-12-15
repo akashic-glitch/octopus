@@ -61,9 +61,12 @@ type Poller struct {
 	Calls       Calls
 	Transcripts Transcripts
 	Summariser  Summariser
-	Writer      Writer
-	State       StateStore
-	Interval    time.Duration
+	// Clients finds the client's name for the summariser; nil leaves it
+	// empty (the dummy doesn't need it).
+	Clients  Clients
+	Writer   Writer
+	State    StateStore
+	Interval time.Duration
 	// Overlap is how far before Since each cycle reads again.
 	Overlap time.Duration
 	// StartFrom is where to begin when there's no saved state.
@@ -252,11 +255,20 @@ func (p *Poller) handle(ctx context.Context, cs *CallState) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("transcript: %w", err)
 	}
-	sum, err := p.Summariser.Summarise(ctx, Input{Call: cs.Call, Transcript: tr.Text()})
+	in := Input{Call: cs.Call, Transcript: tr}
+	if p.Clients != nil && cs.Call.ParentID != "" {
+		if in.Client, err = p.Clients.ClientName(ctx, cs.Call.ParentID); err != nil {
+			return "", fmt.Errorf("client name: %w", err)
+		}
+	}
+	sum, err := p.Summariser.Summarise(ctx, in)
 	if err != nil {
 		return "", fmt.Errorf("summarise: %w", err)
 	}
 	if err := sum.Validate(); err != nil {
+		return "", err
+	}
+	if err := sum.CheckExcerpts(tr); err != nil {
 		return "", err
 	}
 	if err := p.Writer.Write(ctx, Result{Call: cs.Call, Summary: sum,

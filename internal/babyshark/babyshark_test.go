@@ -195,6 +195,11 @@ func TestSummaryValidation(t *testing.T) {
 		{Text: "", Classification: "Other"},
 		{Text: "x", Classification: "Gossip"},
 		{Text: strings.Repeat("x", MaxSummaryChars+1), Classification: "Other"},
+		{Text: "x", Classification: "Clinical", Relevant: true},
+		{Text: "x", Classification: "Other", Excerpts: []string{"Jo: hi"}},
+		{Text: "x", Classification: "Clinical", Relevant: true, Excerpts: []string{"Jo: hi\n\nMary: hello"}},
+		{Text: "x", Classification: "Clinical", Relevant: true, Excerpts: []string{" "}},
+		{Text: "x", Classification: "Clinical", Relevant: true, Excerpts: []string{strings.Repeat("x", MaxExcerptChars+1)}},
 	} {
 		if err := s.Validate(); !errors.Is(err, ErrBadSummary) {
 			t.Errorf("%q/%s: %v", s.Text[:min(len(s.Text), 5)], s.Classification, err)
@@ -202,6 +207,43 @@ func TestSummaryValidation(t *testing.T) {
 	}
 	if err := (Summary{Text: "ok", Classification: "Other"}).Validate(); err != nil {
 		t.Error(err)
+	}
+	if err := (Summary{Text: "ok", Classification: "Clinical", Relevant: true, Excerpts: []string{"Jo: hi\nMary: hello"}}).Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestCheckExcerpts(t *testing.T) {
+	tr := dialpad.Transcript{Lines: []dialpad.Line{{Speaker: "Jo", Text: "Did you fall?"}, {Speaker: "Mary", Text: "Yes, on Tuesday."}}}
+	ok := Summary{Excerpts: []string{"Jo: Did you fall?\nMary:  Yes, on Tuesday.", "Yes, on"}}
+	if err := ok.CheckExcerpts(tr); err != nil {
+		t.Error(err)
+	}
+	bad := Summary{Excerpts: []string{"Mary: Yes, on Wednesday."}}
+	if err := bad.CheckExcerpts(tr); !errors.Is(err, ErrBadSummary) {
+		t.Errorf("paraphrase accepted: %v", err)
+	}
+}
+
+// stubSummariser returns a fixed summary.
+type stubSummariser struct{ s Summary }
+
+func (f stubSummariser) Summarise(context.Context, Input) (Summary, error) { return f.s, nil }
+func (stubSummariser) Model() string                                       { return "stub" }
+func (stubSummariser) PromptVersion() string                               { return "stub-1" }
+
+func TestExcerptNotInTranscriptIsntWritten(t *testing.T) {
+	r := newRig()
+	r.p.Summariser = stubSummariser{Summary{Text: "x", Classification: "Clinical", Relevant: true,
+		Excerpts: []string{"Jo: something never said"}}}
+	r.calls.calls = []Call{call("a1", "1", t0)}
+	r.tr.text["1"] = "She fell."
+	r.cycle(t)
+	if len(r.w.written) != 0 {
+		t.Errorf("wrote %d results", len(r.w.written))
+	}
+	if cs := r.state.st.Calls["a1"]; cs.Status != Pending || cs.Attempts != 1 {
+		t.Errorf("state %+v", cs)
 	}
 }
 
@@ -213,9 +255,14 @@ func TestDummyClassifies(t *testing.T) {
 		"Jo: Lovely weather.":                   "Other",
 		"Jo: Falling behind on paperwork.":      "Other", // whole words only
 	} {
-		s, _ := Dummy{}.Summarise(context.Background(), Input{Call: Call{Seconds: 90}, Transcript: text})
-		if s.Classification != want || s.Validate() != nil || strings.Contains(s.Text, "Jo") {
+		speaker, said, _ := strings.Cut(text, ": ")
+		tr := dialpad.Transcript{Lines: []dialpad.Line{{Speaker: speaker, Text: said}}}
+		s, _ := Dummy{}.Summarise(context.Background(), Input{Call: Call{Seconds: 90}, Transcript: tr})
+		if s.Classification != want || s.Validate() != nil || s.CheckExcerpts(tr) != nil || strings.Contains(s.Text, "Jo") {
 			t.Errorf("%q: %+v", text, s)
+		}
+		if s.Relevant != (want != "Other") {
+			t.Errorf("%q: relevant %v", text, s.Relevant)
 		}
 	}
 }

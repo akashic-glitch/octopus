@@ -17,6 +17,7 @@ public with sharing class CallSummaryController {
         @AuraEnabled public Id callLogId;
         @AuraEnabled public String summary;
         @AuraEnabled public String classification; // the picklist label
+        @AuraEnabled public Boolean relevant; // Baby Shark's judgement: does Octopus read it?
         @AuraEnabled public Datetime summarisedAt;
         @AuraEnabled public Datetime timeOfCall;
     }
@@ -35,7 +36,7 @@ public with sharing class CallSummaryController {
         List<String> ids = new List<String>{ id18, id15 };
         for (Dialpad__Call_Log__c log : [
             SELECT Id, Dialpad__Linked_Task_ID__c, Call_Summary__c, toLabel(Call_Classification__c),
-                   Call_Summarised_At__c, Dialpad__Time_of_Call__c
+                   Call_Relevant__c, Call_Summarised_At__c, Dialpad__Time_of_Call__c
             FROM Dialpad__Call_Log__c
             WHERE Dialpad__Linked_Task_ID__c IN :ids
               AND Call_Summarised_At__c != null
@@ -51,6 +52,7 @@ public with sharing class CallSummaryController {
             s.callLogId = log.Id;
             s.summary = log.Call_Summary__c;
             s.classification = log.Call_Classification__c;
+            s.relevant = log.Call_Relevant__c;
             s.summarisedAt = log.Call_Summarised_At__c;
             s.timeOfCall = log.Dialpad__Time_of_Call__c;
             out.add(s);
@@ -68,7 +70,7 @@ public with sharing class CallSummaryController {
         Map<String, Schema.SObjectField> fields = d.fields.getMap();
         for (String f : new List<String>{
             'Dialpad__Linked_Task_ID__c', 'Dialpad__Time_of_Call__c',
-            'Call_Summary__c', 'Call_Classification__c', 'Call_Summarised_At__c'
+            'Call_Summary__c', 'Call_Classification__c', 'Call_Relevant__c', 'Call_Summarised_At__c'
         }) {
             if (!fields.get(f).getDescribe().isAccessible()) {
                 return false;

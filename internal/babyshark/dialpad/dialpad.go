@@ -51,7 +51,10 @@ func retryable(status int) bool {
 // Line is one spoken line of a transcript.
 type Line struct {
 	Speaker string // participant's name as Dialpad has it
-	Text    string
+	// Staff is true for a Dialpad user (one of our staff: the line has a
+	// user_id), false for anyone else (a contact_id, or neither).
+	Staff bool
+	Text  string
 }
 
 // Transcript is a call's spoken lines in order. Health information: never
@@ -128,9 +131,10 @@ func (c *Client) Transcript(ctx context.Context, callID string) (Transcript, err
 	}
 	var body struct {
 		Lines []struct {
-			Content *string `json:"content"`
-			Name    *string `json:"name"`
-			Type    *string `json:"type"`
+			Content *string         `json:"content"`
+			Name    *string         `json:"name"`
+			Type    *string         `json:"type"`
+			UserID  json.RawMessage `json:"user_id"` // a string in practice; a number in Dialpad's examples
 		} `json:"lines"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
@@ -151,7 +155,9 @@ func (c *Client) Transcript(ctx context.Context, callID string) (Transcript, err
 		if l.Name != nil {
 			speaker = strings.Join(strings.Fields(*l.Name), " ")
 		}
-		t.Lines = append(t.Lines, Line{Speaker: speaker, Text: text})
+		id := strings.Trim(string(l.UserID), `"`)
+		staff := id != "" && id != "null"
+		t.Lines = append(t.Lines, Line{Speaker: speaker, Staff: staff, Text: text})
 	}
 	if len(t.Lines) == 0 {
 		return Transcript{}, ErrNoTranscript

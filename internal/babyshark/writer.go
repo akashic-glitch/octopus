@@ -18,6 +18,8 @@ const (
 	fieldModel         = "Call_Summary_Model__c"
 	fieldPromptVersion = "Call_Summary_Prompt_Version__c"
 	fieldSummarisedAt  = "Call_Summarised_At__c" // set means done; the call query skips such logs
+	fieldRelevant      = "Call_Relevant__c"      // Octopus reads only relevant calls
+	fieldExcerpts      = "Call_Excerpts__c"      // what Octopus reads, and checks evidence against
 )
 
 // Field lengths in Salesforce: model and prompt version are ours, so an
@@ -53,7 +55,13 @@ func (w *SalesforceWriter) Write(ctx context.Context, r Result) error {
 	if w.Now != nil {
 		now = w.Now
 	}
+	var excerpts any // null clears an earlier run's excerpts
+	if t := r.Summary.ExcerptText(); t != "" {
+		excerpts = t
+	}
 	body := map[string]any{
+		fieldRelevant:      r.Summary.Relevant,
+		fieldExcerpts:      excerpts,
 		fieldSummary:       r.Summary.Text,
 		fieldClass:         r.Summary.Classification,
 		fieldModel:         r.Model,

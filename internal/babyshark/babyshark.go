@@ -12,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"octopus/internal/babyshark/dialpad"
+	"octopus/internal/text"
 )
 
 // Call is one Dialpad__Call_Log__c record. It holds ids and times only, so
@@ -43,16 +45,41 @@ type Transcripts interface {
 	Transcript(ctx context.Context, callID string) (dialpad.Transcript, error)
 }
 
-// Input is what a summariser sees. Transcript is health information.
-type Input struct {
-	Call       Call
-	Transcript string // "Speaker: words", one spoken line per line
+// ClientName is the name on the call log's parent record (the client, a
+// Person Account, or a Contact). Health information: never log it.
+type ClientName struct {
+	First, Last string
+	Full        string // for a record with no first and last name (a business Account)
 }
 
-// Summary is a summariser's output. Text is health information.
+// Clients finds the name on a call log's parent record, so it can be
+// replaced before the transcript goes to a model. An Id it can't find, or
+// of another kind of record, gives an empty name and no error.
+type Clients interface {
+	ClientName(ctx context.Context, parentID string) (ClientName, error)
+}
+
+// Input is what a summariser sees. Client and Transcript are health
+// information.
+type Input struct {
+	Call       Call
+	Client     ClientName
+	Transcript dialpad.Transcript
+}
+
+// Summary is a summariser's output, with real names (any tokens a model
+// saw are already replaced). Text and Excerpts are health information.
 type Summary struct {
 	Text           string
 	Classification string // one of Classifications
+	// Relevant is whether the call bears on the client's care: Octopus reads
+	// only relevant calls (decision 2026-12-15 in CLAUDE.md). When in doubt,
+	// relevant.
+	Relevant bool
+	// Excerpts are passages of the transcript that bear on care, each
+	// copied word for word ("Speaker: words" lines, as Transcript.Text gives
+	// them). A relevant call has at least one; one that isn't has none.
+	Excerpts []string
 }
 
 // Summariser summarises and classifies a call.
@@ -70,6 +97,10 @@ var Classifications = []string{"Clinical", "Scheduling", "Feedback", "Other"}
 // MaxSummaryChars caps a summary: Call_Summary__c holds 32,768.
 const MaxSummaryChars = 32000
 
+// MaxExcerptChars caps the excerpts as written (ExcerptText):
+// Call_Excerpts__c holds 131,072.
+const MaxExcerptChars = 130000
+
 // ErrBadSummary is returned for a summary that's empty, too long or has a
 // classification not on the list. It says nothing about the summary itself.
 var ErrBadSummary = errors.New("summary failed validation")
@@ -83,6 +114,39 @@ func (s Summary) Validate() error {
 		return fmt.Errorf("%w: too long", ErrBadSummary)
 	case !slices.Contains(Classifications, s.Classification):
 		return fmt.Errorf("%w: classification not on the list", ErrBadSummary)
+	case s.Relevant && len(s.Excerpts) == 0:
+		// Octopus would have nothing to read: a hidden call.
+		return fmt.Errorf("%w: relevant but no excerpts", ErrBadSummary)
+	case !s.Relevant && len(s.Excerpts) > 0:
+		return fmt.Errorf("%w: excerpts from a call that isn't relevant", ErrBadSummary)
+	case len([]rune(s.ExcerptText())) > MaxExcerptChars:
+		return fmt.Errorf("%w: excerpts too long", ErrBadSummary)
+	}
+	for _, e := range s.Excerpts {
+		if strings.TrimSpace(e) == "" || strings.Contains(e, "\n\n") {
+			// A blank line separates excerpts in ExcerptText.
+			return fmt.Errorf("%w: empty excerpt or one with a blank line", ErrBadSummary)
+		}
+	}
+	return nil
+}
+
+// ExcerptText is the excerpts as written to Call_Excerpts__c: one per
+// paragraph, a blank line between them.
+func (s Summary) ExcerptText() string {
+	return strings.Join(s.Excerpts, "\n\n")
+}
+
+// CheckExcerpts reports an error if any excerpt isn't in the transcript
+// word for word (ignoring whitespace). The poller checks this whatever the
+// summariser, so Octopus's evidence check against the excerpts is a check
+// against what was said.
+func (s Summary) CheckExcerpts(tr dialpad.Transcript) error {
+	full := tr.Text()
+	for _, e := range s.Excerpts {
+		if !text.ContainsVerbatim(full, e) {
+			return fmt.Errorf("%w: an excerpt isn't in the transcript", ErrBadSummary)
+		}
 	}
 	return nil
 }

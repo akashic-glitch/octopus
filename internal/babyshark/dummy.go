@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+
+	"octopus/internal/babyshark/dialpad"
 )
 
 // Dummy is a rules-based stand-in for the model summariser, so the
 // pipeline works end to end before a model is involved. Its "summary" says
-// only how long the call and transcript were, and it classifies by
-// keywords.
+// only how long the call and transcript were; it classifies by keywords,
+// calls anything but Other relevant, and takes the first line of a relevant
+// call as its excerpt.
 type Dummy struct{}
 
 var _ Summariser = Dummy{}
@@ -29,12 +32,9 @@ var dummyRules = []struct {
 }
 
 func (Dummy) Summarise(_ context.Context, in Input) (Summary, error) {
-	lines := 0
-	if in.Transcript != "" {
-		lines = strings.Count(in.Transcript, "\n") + 1
-	}
+	lines := len(in.Transcript.Lines)
 	words := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(in.Transcript), func(r rune) bool {
+	for _, w := range strings.FieldsFunc(strings.ToLower(in.Transcript.Text()), func(r rune) bool {
 		return !(r >= 'a' && r <= 'z')
 	}) {
 		words[w] = true
@@ -49,10 +49,16 @@ rules:
 			}
 		}
 	}
-	return Summary{
+	s := Summary{
 		Text:           fmt.Sprintf("Dummy summary for testing, not a real summary: a %d-minute call, %d transcript lines.", (in.Call.Seconds+30)/60, lines),
 		Classification: class,
-	}, nil
+		Relevant:       class != "Other",
+	}
+	if s.Relevant && lines > 0 {
+		first := dialpad.Transcript{Lines: in.Transcript.Lines[:1]}
+		s.Excerpts = []string{first.Text()}
+	}
+	return s, nil
 }
 
 // DryRun is a Writer that writes nothing and logs ids only (WRITER=dry-run),
@@ -65,6 +71,7 @@ var _ Writer = DryRun{}
 
 func (d DryRun) Write(_ context.Context, r Result) error {
 	d.Log.Info("dry run: would write summary", "call_log_id", r.Call.LogID, "task_id", r.Call.TaskID,
-		"summary_chars", len([]rune(r.Summary.Text)), "model", r.Model)
+		"summary_chars", len([]rune(r.Summary.Text)), "relevant", r.Summary.Relevant,
+		"excerpts", len(r.Summary.Excerpts), "model", r.Model)
 	return nil
 }

@@ -8,6 +8,16 @@
     </fieldPermissions>
     <fieldPermissions>
         <editable>false</editable>
+        <field>Dialpad__Call_Log__c.Call_Excerpts__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Dialpad__Call_Log__c.Call_Relevant__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
         <field>Dialpad__Call_Log__c.Call_Summarised_At__c</field>
         <readable>true</readable>
     </fieldPermissions>

@@ -92,7 +92,7 @@ Baby Shark only (see CLAUDE.md):
 | Package | What it does |
 |---|---|
 | `cmd/babyshark` | settings, wiring, health endpoint; deployed with `fly.babyshark.toml` |
-| `internal/babyshark` | call-log query, the poller and its per-call state, dummy summariser, Salesforce and dry-run writers |
+| `internal/babyshark` | call-log query, the poller and its per-call state, client names, model and dummy summarisers, Salesforce and dry-run writers |
 | `internal/babyshark/dialpad` | Dialpad transcripts |
 
 Octopus only:

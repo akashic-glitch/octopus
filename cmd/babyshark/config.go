@@ -33,6 +33,16 @@ type config struct {
 	// Dry run is the default because a summary written marks the call done:
 	// the real summariser would skip it.
 	Writer string
+	// Summariser is SUMMARISER: dummy (default) or openrouter. A real
+	// transcript may go to OpenRouter only once it's anonymised (privacy
+	// officer, 2026-12-15); what that requires is still open (CLAUDE.md).
+	Summariser           string
+	OpenRouterAPIKey     string   // OPENROUTER_API_KEY (a Fly secret)
+	OpenRouterModel      string   // OPENROUTER_MODEL, a pinned slug (no ~alias)
+	OpenRouterProviders  []string // OPENROUTER_PROVIDERS, comma-separated, optional
+	OpenRouterBaseURL    string   // OPENROUTER_BASE_URL, default https://openrouter.ai/api/v1
+	ModelMaxTokens       int      // MODEL_MAX_TOKENS, default 16384: output cap per call, thinking included
+	ModelReasoningEffort string   // MODEL_REASONING_EFFORT, default low
 }
 
 func loadConfig(getenv func(string) string, now time.Time) (config, error) {
@@ -83,6 +93,43 @@ func loadConfig(getenv func(string) string, now time.Time) (config, error) {
 		errs = append(errs, errors.New("MAX_ATTEMPTS: want a positive integer"))
 	}
 	c.MaxAttempts = n
+	c.Summariser = get("SUMMARISER", "dummy")
+	switch c.Summariser {
+	case "dummy":
+	case "openrouter":
+		c.OpenRouterAPIKey = required("OPENROUTER_API_KEY")
+		c.OpenRouterModel = required("OPENROUTER_MODEL")
+		c.OpenRouterBaseURL = strings.TrimRight(get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"), "/")
+		for _, p := range strings.Split(get("OPENROUTER_PROVIDERS", ""), ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				c.OpenRouterProviders = append(c.OpenRouterProviders, p)
+			}
+		}
+		m, err := strconv.Atoi(get("MODEL_MAX_TOKENS", "16384"))
+		if err != nil || m <= 0 {
+			errs = append(errs, errors.New("MODEL_MAX_TOKENS: want a positive integer"))
+		}
+		c.ModelMaxTokens = m
+		c.ModelReasoningEffort = strings.ToLower(get("MODEL_REASONING_EFFORT", "low"))
+		switch c.ModelReasoningEffort {
+		case "none", "minimal", "low", "medium", "high", "xhigh":
+		default:
+			errs = append(errs, errors.New("MODEL_REASONING_EFFORT: want none, minimal, low, medium, high or xhigh"))
+		}
+		if strings.HasPrefix(c.OpenRouterModel, "~") || strings.Contains(c.OpenRouterModel, "latest") {
+			// An alias moves under us, and Call_Summary_Model__c would no
+			// longer say which model wrote a summary.
+			errs = append(errs, errors.New("OPENROUTER_MODEL: pin a model, not an alias"))
+		}
+		if len("openrouter:"+c.OpenRouterModel) > 255 {
+			errs = append(errs, errors.New("OPENROUTER_MODEL: too long for Call_Summary_Model__c"))
+		}
+		if !strings.HasPrefix(c.OpenRouterBaseURL, "https://") {
+			errs = append(errs, errors.New("OPENROUTER_BASE_URL must be https://"))
+		}
+	default:
+		errs = append(errs, errors.New("SUMMARISER: want dummy or openrouter"))
+	}
 	if c.SFLoginURL != "" && !strings.HasPrefix(c.SFLoginURL, "https://") {
 		errs = append(errs, errors.New("SF_LOGIN_URL must be an https:// My Domain URL"))
 	}

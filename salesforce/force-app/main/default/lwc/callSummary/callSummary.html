@@ -8,6 +8,10 @@
                             <template lwc:if={s.classification}>
                                 <lightning-badge label={s.classification}></lightning-badge>
                             </template>
+                            <template lwc:if={s.notRelevant}>
+                                <lightning-badge label="Not relevant to care" class="slds-badge_lightest"
+                                    title="Baby Shark judged this call administrative only, so Octopus won't read it. If it does bear on care, tell the project lead."></lightning-badge>
+                            </template>
                             <template lwc:if={several}>
                                 <span class="slds-text-body_small slds-text-color_weak">
                                     Call at

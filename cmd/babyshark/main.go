@@ -2,9 +2,9 @@
 // call's transcript from Dialpad, summarises and classifies it, and writes
 // the result back to Salesforce. See "Baby Shark" in CLAUDE.md.
 //
-// Current stage: a dummy summariser. WRITER chooses between a dry run that
-// writes nothing (the default) and writing Baby Shark's own fields on the
-// call log.
+// SUMMARISER chooses the dummy (the default) or a model through OpenRouter;
+// WRITER chooses a dry run that writes nothing (the default) or writing
+// Baby Shark's own fields on the call log.
 package main
 
 import (
@@ -22,6 +22,7 @@ import (
 	"octopus/internal/babyshark"
 	"octopus/internal/babyshark/dialpad"
 	"octopus/internal/checkpoint"
+	"octopus/internal/llm"
 	"octopus/internal/safeerr"
 	"octopus/internal/salesforce"
 )
@@ -58,7 +59,19 @@ func run() error {
 	}
 	sf := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
 
-	summariser := babyshark.Dummy{}
+	var summariser babyshark.Summariser = babyshark.Dummy{}
+	var clients babyshark.Clients // only the model needs the client's name
+	if cfg.Summariser == "openrouter" {
+		summariser = &babyshark.ModelSummariser{Client: &llm.OpenRouter{
+			HTTP:            &http.Client{Timeout: 150 * time.Second}, // the summariser's own timeout is shorter
+			BaseURL:         cfg.OpenRouterBaseURL,
+			APIKey:          cfg.OpenRouterAPIKey,
+			ModelName:       cfg.OpenRouterModel,
+			Providers:       cfg.OpenRouterProviders,
+			ReasoningEffort: cfg.ModelReasoningEffort,
+		}, MaxTokens: cfg.ModelMaxTokens}
+		clients = &babyshark.SalesforceClients{Client: sf}
+	}
 	var writer babyshark.Writer = babyshark.DryRun{Log: log}
 	if cfg.Writer == "salesforce" {
 		writer = &babyshark.SalesforceWriter{Client: sf}
@@ -67,6 +80,7 @@ func run() error {
 		Calls:          &babyshark.SalesforceCalls{Client: sf},
 		Transcripts:    &dialpad.Client{HTTP: &http.Client{Timeout: 60 * time.Second}, BaseURL: cfg.DialpadBaseURL, APIKey: cfg.DialpadAPIKey},
 		Summariser:     summariser,
+		Clients:        clients,
 		Writer:         writer,
 		State:          checkpoint.File[babyshark.State]{Path: filepath.Join(cfg.StateDir, "calls.json")},
 		Interval:       cfg.PollInterval,

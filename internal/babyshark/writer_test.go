@@ -23,8 +23,9 @@ func testWriter(t *testing.T, h http.HandlerFunc) *SalesforceWriter {
 }
 
 var goodResult = Result{
-	Call:          Call{LogID: "a1w000000000001", TaskID: "00T000000000001"},
-	Summary:       Summary{Text: "Client asked to move Tuesday's visit.", Classification: "Scheduling"},
+	Call: Call{LogID: "a1w000000000001", TaskID: "00T000000000001"},
+	Summary: Summary{Text: "Client said she fell on Tuesday.", Classification: "Clinical", Relevant: true,
+		Excerpts: []string{"Mary: I fell on Tuesday.", "Jo: Are you hurt?\nMary: Just a bruise."}},
 	Model:         "dummy",
 	PromptVersion: "dummy-1",
 }
@@ -45,7 +46,9 @@ func TestSalesforceWriterWritesOnlyItsFields(t *testing.T) {
 	}
 	want := map[string]any{
 		"Call_Summary__c":                goodResult.Summary.Text,
-		"Call_Classification__c":         "Scheduling",
+		"Call_Classification__c":         "Clinical",
+		"Call_Relevant__c":               true,
+		"Call_Excerpts__c":               "Mary: I fell on Tuesday.\n\nJo: Are you hurt?\nMary: Just a bruise.",
 		"Call_Summary_Model__c":          "dummy",
 		"Call_Summary_Prompt_Version__c": "dummy-1",
 		"Call_Summarised_At__c":          "2026-12-14T01:00:00.000Z",
@@ -57,6 +60,25 @@ func TestSalesforceWriterWritesOnlyItsFields(t *testing.T) {
 		if body[k] != v {
 			t.Errorf("%s = %v, want %v", k, body[k], v)
 		}
+	}
+}
+
+func TestSalesforceWriterClearsExcerptsOfIrrelevantCall(t *testing.T) {
+	var body map[string]any
+	w := testWriter(t, func(rw http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&body)
+		rw.WriteHeader(http.StatusNoContent)
+	})
+	r := goodResult
+	r.Summary = Summary{Text: "Asked for a copy of the invoice.", Classification: "Other"}
+	if err := w.Write(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := body["Call_Excerpts__c"]; !ok || v != nil {
+		t.Errorf("excerpts %v (sent %v), want null", v, ok)
+	}
+	if body["Call_Relevant__c"] != false {
+		t.Errorf("relevant %v", body["Call_Relevant__c"])
 	}
 }
 

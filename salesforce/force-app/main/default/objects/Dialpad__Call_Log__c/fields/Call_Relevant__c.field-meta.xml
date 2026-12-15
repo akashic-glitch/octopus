@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Call_Relevant__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Baby Shark's judgement: does the call bear on the client's care? Octopus reads only relevant calls (decision 2026-12-15, CLAUDE.md). Meaningful only when Call_Summarised_At__c is set. Only Baby Shark writes it.</description>
+    <inlineHelpText>Set by Baby Shark (AI): ticked when the call bears on the client's care, so Octopus reads it. Not ticked means judged administrative only.</inlineHelpText>
+    <label>Call Relevant to Care (AI)</label>
+    <trackHistory>false</trackHistory>
+    <type>Checkbox</type>
+</CustomField>

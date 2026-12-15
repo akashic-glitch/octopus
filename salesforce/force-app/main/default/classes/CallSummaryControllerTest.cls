@@ -13,6 +13,7 @@ private class CallSummaryControllerTest {
             Dialpad__Time_of_Call__c = timeOfCall,
             Call_Summary__c = summary,
             Call_Classification__c = 'Clinical',
+            Call_Relevant__c = summary != null && summary.startsWith('Later'),
             Call_Summarised_At__c = summarisedAt
         );
     }
@@ -53,6 +54,8 @@ private class CallSummaryControllerTest {
         Assert.areEqual('Later call, 15-character link.', got[0].summary, 'newest call first');
         Assert.areEqual('Earlier call.', got[1].summary, 'older call second');
         Assert.areEqual('Clinical', got[0].classification, 'classification label');
+        Assert.isTrue(got[0].relevant, 'relevant flag');
+        Assert.isFalse(got[1].relevant, 'not relevant flag');
         Assert.isNotNull(got[0].summarisedAt, 'summarised at');
     }
 

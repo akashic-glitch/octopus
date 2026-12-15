@@ -28,7 +28,7 @@ func TestTranscript(t *testing.T) {
 	c := serve(t, 200, `{"call_id":"1001","lines":[
 	  {"content":"Hello,  this is\nJo.","name":"Jo Bloggs","time":"2018-05-08T21:33:19.300000","type":"transcript","user_id":1},
 	  {"content":"Fall mentioned","name":"","type":"moment"},
-	  {"content":"Hi Jo.","name":"Mary Smith","type":"transcript","contact_id":"ag5"},
+	  {"content":"Hi Jo.","name":"Mary Smith","type":"transcript","contact_id":"ag5","user_id":null},
 	  {"content":"  ","name":"Mary Smith","type":"transcript"},
 	  {"content":null,"type":"transcript"}]}`, &req)
 	tr, err := c.Transcript(context.Background(), "1001")
@@ -40,6 +40,9 @@ func TestTranscript(t *testing.T) {
 	}
 	if want := "Jo Bloggs: Hello, this is Jo.\nMary Smith: Hi Jo."; tr.Text() != want {
 		t.Errorf("text %q", tr.Text())
+	}
+	if !tr.Lines[0].Staff || tr.Lines[1].Staff {
+		t.Errorf("staff flags %v %v: want a user_id to mark staff", tr.Lines[0].Staff, tr.Lines[1].Staff)
 	}
 }
 

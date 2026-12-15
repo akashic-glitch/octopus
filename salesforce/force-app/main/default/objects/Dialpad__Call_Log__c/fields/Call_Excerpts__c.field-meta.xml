@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Call_Excerpts__c</fullName>
+    <description>Passages of the call transcript that bear on care, copied word for word with their speakers, one passage per paragraph (blank line between). Baby Shark checks each against the transcript; Octopus reads these, not the transcript, and checks its evidence against them. Only Baby Shark writes it; a rerun replaces it. Health information.</description>
+    <inlineHelpText>Passages of the call transcript chosen by Baby Shark (AI), copied word for word. Transcription errors are kept as Dialpad made them.</inlineHelpText>
+    <label>Call Excerpts (AI)</label>
+    <length>131072</length>
+    <trackHistory>false</trackHistory>
+    <type>LongTextArea</type>
+    <visibleLines>10</visibleLines>
+</CustomField>

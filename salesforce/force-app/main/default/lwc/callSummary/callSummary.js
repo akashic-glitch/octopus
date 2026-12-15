@@ -11,7 +11,7 @@ export default class CallSummary extends LightningElement {
 
     @wire(getSummaries, { taskId: '$recordId' })
     wired({ data }) {
-        this.summaries = (data || []).map((s) => ({ ...s, url: '/' + s.callLogId }));
+        this.summaries = (data || []).map((s) => ({ ...s, url: '/' + s.callLogId, notRelevant: s.relevant === false }));
     }
 
     get hasSummaries() {
