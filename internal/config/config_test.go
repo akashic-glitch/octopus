@@ -109,7 +109,7 @@ func TestSources(t *testing.T) {
 	if strings.Join(got, ",") != "maica_cc__Participant_Note__c,Assessment__c,HCP_Assessment__c" {
 		t.Errorf("sources %v", got)
 	}
-	for k, v := range map[string]string{"SOURCES": "notes,calls", "CHECKPOINT_PATH": "/data/checkpoint.json"} {
+	for k, v := range map[string]string{"SOURCES": "notes,slack", "CHECKPOINT_PATH": "/data/checkpoint.json"} {
 		if _, err := Load(env(with(k, v)), time.Now()); err == nil {
 			t.Errorf("%s=%s: want an error", k, v)
 		}

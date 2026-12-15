@@ -25,13 +25,14 @@ type previewStore interface {
 	ClientRecords(ctx context.Context, src source.Spec, clientID, id string, limit int) ([]source.Record, error)
 }
 
-const previewUsage = `usage: octopus preview [--source notes|ah|sah] [--record <Id>] [--all] [--user-only] <client name or Account Id>
+const previewUsage = `usage: octopus preview [--source notes|ah|sah|calls] [--record <Id>] [--all] [--user-only] <client name or Account Id>
 
 Prints the prompt a model would be sent for a client's newest session note
-(or newest assessment with --source ah or sah; the record given; or all of
-them with --all), built by the same code as a real run. No model is called
-and nothing is written to Salesforce. Assessments of any status are shown;
-a real run reads one only once it's Complete.
+(or newest assessment with --source ah or sah, or relevant phone call with
+--source calls; the record given; or all of them with --all), built by the
+same code as a real run. No model is called and nothing is written to
+Salesforce. Assessments of any status are shown; a real run reads one only
+once it's Complete.
 
 The output is health information (pseudonymised, with the client's records):
 handle it like the notes themselves.
@@ -44,7 +45,7 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 	fs := flag.NewFlagSet("preview", flag.ContinueOnError)
 	fs.SetOutput(w)
 	fs.Usage = func() { fmt.Fprint(w, previewUsage) }
-	srcName := fs.String("source", "notes", "which records: notes, ah or sah")
+	srcName := fs.String("source", "notes", "which records: notes, ah, sah or calls")
 	recordID := fs.String("record", "", "preview this record instead of the newest")
 	fs.StringVar(recordID, "note", "", "the same as --record")
 	all := fs.Bool("all", false, "preview every note, newest first")
@@ -59,7 +60,7 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 	query := strings.Join(fs.Args(), " ") // names needn't be quoted
 	src, ok := source.Lookup(*srcName)
 	if !ok {
-		return fmt.Errorf("preview: unknown source %q (want notes, ah or sah)", *srcName)
+		return fmt.Errorf("preview: unknown source %q (want notes, ah, sah or calls)", *srcName)
 	}
 
 	clients, err := store.FindClients(ctx, query)
@@ -116,7 +117,7 @@ func preview(ctx context.Context, w io.Writer, store previewStore, args []string
 		}
 		c, err := p.Process(ctx, n, reg)
 		fmt.Fprintf(w, "\n######## %s %s (%s), dated %s\n", capitalise(src.Kind), n.Name, n.ID, n.Date)
-		if src.Form && n.Status != "Complete" {
+		if src.IsAssessment() && n.Status != "Complete" {
 			fmt.Fprintf(w, "Status %s: a real run only reads an assessment once it's Complete.\n", orBlank(n.Status))
 		}
 		switch {

@@ -10,6 +10,7 @@ Sources (`SOURCES`, default `notes`):
 | `notes` | `maica_cc__Participant_Note__c` (session notes) | created or changed (LastModifiedDate) |
 | `ah` | `Assessment__c` (AH assessments) | completed: `Completed_At__c` is set by a flow when Status becomes Complete |
 | `sah` | `HCP_Assessment__c` (SAH assessments) | completed, as above |
+| `calls` | `Dialpad__Call_Log__c` (phone calls) | Baby Shark has summarised it and judged it relevant: `Call_Summarised_At__c` |
 
 An assessment is read once when it's completed; later edits don't bring it
 back, completing it again does. It's sent as a form: each filled-in field as
@@ -27,6 +28,14 @@ holds a whole incident report. Every record is sent with its own date, so
 client profile fields on the client's Account (medications, allergies,
 mobility and so on) from any source; the profile is always in the client
 context, so the model changes only what the record changes.
+
+A phone call is read once Baby Shark has summarised it and judged it
+relevant to care. Octopus reads Baby Shark's verbatim excerpts of the
+transcript (a blank line between passages, each line "Speaker: words"), not
+the summary, and evidence must come from one excerpt. The client is the
+call's parent record (a Person Account, or a Contact's Account), the author
+the call log's owner, and every speaker is pseudonymised. Action types with
+a blank `Sources__c` apply to calls too.
 
 Current stage: a **rules-based dummy suggester** (`internal/suggest/rules.go`)
 that proposes `CREATE_RISK` when a note mentions a fall, and `CLINICAL_EVENT`
@@ -119,7 +128,7 @@ Octopus only:
 | `SETTLE_DELAY` | `60s` | records newer than this wait for the next cycle |
 | `BATCH_SIZE` | `200` | records per query |
 | `MAX_ATTEMPTS` | `5` | non-transient failures before a record is skipped (logged) |
-| `SOURCES` | `notes` | comma-separated: `notes`, `ah`, `sah` |
+| `SOURCES` | `notes` | comma-separated: `notes`, `ah`, `sah`, `calls` |
 | `CHECKPOINT_DIR` | `/data` | one `<object>.json` checkpoint per source (replaces `CHECKPOINT_PATH`) |
 | `START_FROM` | now | RFC 3339; only used when there's no checkpoint |
 | `ALLOW_LIVE` | `false` | |

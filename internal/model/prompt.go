@@ -11,18 +11,19 @@ import (
 // PromptVersion is recorded on every suggestion (Prompt_Version__c). Change
 // it whenever the wording below or the shape of Schema changes, so Shadow
 // results from different prompts can be told apart.
-const PromptVersion = "model-14"
+const PromptVersion = "model-15"
 
-const instructions = `You read a record written by a practitioner at an aged-care provider (a session note or an assessment), and suggest follow-up records from a fixed menu. A practitioner reviews every suggestion before anything is created; you never create records yourself.
+const instructions = `You read a record from an aged-care provider (a practitioner's session note or assessment, or passages from the transcript of a phone call), and suggest follow-up records from a fixed menu. A practitioner reviews every suggestion before anything is created; you never create records yourself.
 
 Rules:
 - Suggest only what the record itself supports. If nothing on the menu applies, return an empty list. Don't suggest something only to be safe.
 - One suggestion per distinct event, risk or goal. Two different events of the same type (say, a fall and later a hospital admission) are two suggestions.
 - evidence: copy the words from the record that support the suggestion exactly, as one continuous passage. Don't paraphrase, shorten, or join separate passages.
 - An assessment is a form: each field is "Label: value", with a blank line between fields. Evidence from an assessment must come from a single field: start it with that field's label, copied exactly.
+- A phone call is given as the passages of its transcript that bear on the client's care, with a blank line between passages and each line "Speaker: words". The transcript is machine-made, so words, and especially names, may be wrong. Evidence from a call must come from a single passage, copied exactly, mistakes included. What someone on the call says happened is what they reported, not something staff saw.
 - The record's date is given. Work out a date the record gives in relative terms ("on Tuesday", "last week") from it, but only when there's one clear answer; otherwise leave the date empty.
 - A reassessment is given with the date of the client's previous assessment. This matters only for clinical events: events from before that date were recorded at the time, so suggest a clinical event only for an event the reassessment says happened since then, or describes as recent. Suggest risks, goals and updates as for any record: what the previous assessment said isn't on file unless it's among the client's existing records.
-- Names and identifiers are replaced by tokens: [CLIENT] is the client, [STAFF_1] is the practitioner who wrote the record, [FAMILY_1], [FAMILY_2] and so on are other people who share the client's surname (usually family, never the client), [CONTACT_1], [CONTACT_2] and so on are people named in the record's contact or GP fields, and [ID_1], [ID_2] and so on are phone numbers, emails and other identifiers. Keep tokens exactly as they are in anything you write. Don't guess at names.
+- Names and identifiers are replaced by tokens: [CLIENT] is the client, [STAFF_1] is the practitioner who wrote the record (for a phone call, the staff member whose call it was), [FAMILY_1], [FAMILY_2] and so on are other people who share the client's surname (usually family, never the client), [CONTACT_1], [CONTACT_2] and so on are people named in the record's contact or GP fields, or other people speaking on a phone call (who may include more staff), and [ID_1], [ID_2] and so on are phone numbers, emails and other identifiers. Keep tokens exactly as they are in anything you write. Don't guess at names.
 - payload: give each field the record tells you about once, as a field and a value, and leave out the rest. Values are text: for a field with listed values, use only those, spelt exactly as listed (several joined with "; " where a field takes more than one); dates as YYYY-MM-DD; true or false; numbers as digits.
 - rationale: one short plain sentence saying why, for the practitioner. Refer to an existing record by what it is ("the existing falls risk"), never by its handle: the practitioner doesn't see handles.
 - confidence: from 0 to 1, how likely a practitioner is to accept the suggestion as it stands.

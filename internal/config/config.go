@@ -22,7 +22,7 @@ type Config struct {
 	BatchSize      int           // BATCH_SIZE, default 200
 	MaxAttempts    int           // MAX_ATTEMPTS, default 5
 	CheckpointDir  string        // CHECKPOINT_DIR, default /data: one <object>.json per source
-	Sources        []source.Spec // SOURCES: comma-separated notes, ah, sah (or object names); default notes
+	Sources        []source.Spec // SOURCES: comma-separated notes, ah, sah, calls (or object names); default notes
 	StartFrom      time.Time     // START_FROM (RFC 3339), used only with no checkpoint; default now
 	AllowLive      bool          // ALLOW_LIVE, default false: everything is written as Shadow
 	OrgTimeZone    *time.Location
@@ -103,7 +103,7 @@ func Load(getenv func(string) string, now time.Time) (Config, error) {
 		src, ok := source.Lookup(name)
 		switch {
 		case !ok:
-			errs = append(errs, fmt.Errorf("SOURCES: unknown source %q (want notes, ah, sah)", name))
+			errs = append(errs, fmt.Errorf("SOURCES: unknown source %q (want notes, ah, sah, calls)", name))
 		case slices.Contains(c.Sources, src):
 		default:
 			c.Sources = append(c.Sources, src)

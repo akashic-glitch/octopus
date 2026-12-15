@@ -46,7 +46,7 @@
     </values>
     <values>
         <field>Sources__c</field>
-        <value xsi:type="xsd:string">maica_cc__Participant_Note__c, Assessment__c:reassessment, HCP_Assessment__c:reassessment</value>
+        <value xsi:type="xsd:string">maica_cc__Participant_Note__c, Assessment__c:reassessment, HCP_Assessment__c:reassessment, Dialpad__Call_Log__c</value>
     </values>
     <values>
         <field>Target_Object__c</field>

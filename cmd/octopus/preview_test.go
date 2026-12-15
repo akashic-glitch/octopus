@@ -166,7 +166,7 @@ func TestPreviewAssessment(t *testing.T) {
 	if store.asked.source != "Assessment__c" || strings.Contains(out, "CLINICAL_EVENT:") {
 		t.Errorf("asked %+v; output:\n%s", store.asked, out)
 	}
-	if _, err := runPreviewTest(t, store, "--source", "calls", "Edith"); err == nil {
+	if _, err := runPreviewTest(t, store, "--source", "slack", "Edith"); err == nil {
 		t.Error("unknown source: want an error")
 	}
 }

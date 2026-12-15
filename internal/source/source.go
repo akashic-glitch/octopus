@@ -1,5 +1,6 @@
-// Package source describes the practitioner records Octopus reads (session
-// notes and assessments) and the Record each becomes.
+// Package source describes the records Octopus reads (session notes,
+// assessments, and call logs Baby Shark has prepared) and the Record each
+// becomes.
 package source
 
 import (
@@ -11,8 +12,9 @@ import (
 type Spec struct {
 	Object string // API name
 	Kind   string // what the prompt calls it, e.g. "session note"
-	// Form records are rendered as "Label: value" fields separated by blank
-	// lines; evidence must come from within one field.
+	// Form records are in parts separated by blank lines (an assessment's
+	// "Label: value" fields, a call's excerpts); evidence must come from
+	// within one part.
 	Form bool
 }
 
@@ -20,13 +22,16 @@ var (
 	Notes          = Spec{Object: "maica_cc__Participant_Note__c", Kind: "session note"}
 	AHAssessments  = Spec{Object: "Assessment__c", Kind: "allied health assessment", Form: true}
 	SAHAssessments = Spec{Object: "HCP_Assessment__c", Kind: "Support at Home assessment", Form: true}
-	All            = []Spec{Notes, AHAssessments, SAHAssessments}
+	// CallLogs are Dialpad call logs Baby Shark has summarised and judged
+	// relevant to care; the text is its verbatim excerpts of the transcript.
+	CallLogs = Spec{Object: "Dialpad__Call_Log__c", Kind: "phone call", Form: true}
+	All      = []Spec{Notes, AHAssessments, SAHAssessments, CallLogs}
 )
 
 // aliases are short names for the SOURCES setting and the preview command.
-var aliases = map[string]Spec{"notes": Notes, "ah": AHAssessments, "sah": SAHAssessments}
+var aliases = map[string]Spec{"notes": Notes, "ah": AHAssessments, "sah": SAHAssessments, "calls": CallLogs}
 
-// Lookup finds a Spec by alias (notes, ah, sah) or object API name.
+// Lookup finds a Spec by alias (notes, ah, sah, calls) or object API name.
 func Lookup(name string) (Spec, bool) {
 	name = strings.TrimSpace(name)
 	if s, ok := aliases[strings.ToLower(name)]; ok {
@@ -39,6 +44,9 @@ func Lookup(name string) (Spec, bool) {
 	}
 	return Spec{}, false
 }
+
+// IsAssessment reports whether s is one of the assessment objects.
+func (s Spec) IsAssessment() bool { return s == AHAssessments || s == SAHAssessments }
 
 // Record is a source record with the context Octopus needs. Text is health
 // information: never log it.

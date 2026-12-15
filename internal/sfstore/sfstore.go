@@ -65,8 +65,11 @@ const noteFields = "Id, Name, maica_cc__Notes__c, maica_cc__Contact__r.AccountId
 // LastModifiedDate, assessments by Completed_At__c (so edits after
 // completion don't bring one back).
 func (s *Store) RecordsAfter(ctx context.Context, src source.Spec, after source.Cursor, until time.Time, limit int) ([]source.Record, error) {
-	if src.Object == source.Notes.Object {
+	switch src.Object {
+	case source.Notes.Object:
 		return s.notesAfter(ctx, after, until, limit)
+	case source.CallLogs.Object:
+		return s.callsAfter(ctx, after, until, limit)
 	}
 	return s.assessmentsAfter(ctx, src, after, until, limit)
 }
@@ -76,8 +79,11 @@ func (s *Store) RecordsAfter(ctx context.Context, src source.Spec, after source.
 // any status are included. The pipeline doesn't use it: it's for the
 // preview command.
 func (s *Store) ClientRecords(ctx context.Context, src source.Spec, clientID, id string, limit int) ([]source.Record, error) {
-	if src.Object == source.Notes.Object {
+	switch src.Object {
+	case source.Notes.Object:
 		return s.clientNotes(ctx, clientID, id, limit)
+	case source.CallLogs.Object:
+		return s.clientCalls(ctx, clientID, id, limit)
 	}
 	where := "Client_Name__c = " + salesforce.Quote(clientID)
 	if id != "" {
