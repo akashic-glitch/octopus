@@ -55,8 +55,8 @@ rules:
 	}, nil
 }
 
-// DryRun is a Writer that writes nothing and logs ids only: Baby Shark's
-// fields on Task aren't agreed yet (see CLAUDE.md, open questions).
+// DryRun is a Writer that writes nothing and logs ids only (WRITER=dry-run),
+// for trying Baby Shark against an org without changing it.
 type DryRun struct {
 	Log *slog.Logger
 }

@@ -18,8 +18,10 @@ type SalesforceCalls struct {
 var _ Calls = (*SalesforceCalls)(nil)
 
 // callQuery selects call logs worth summarising: linked to a record and a
-// Task, at least a minute long, not anonymous, not missed. %s is the
-// SystemModstamp to read after.
+// Task, at least a minute long, not anonymous, not missed, and not already
+// summarised (so a lost state file doesn't mean redoing calls; to summarise
+// a call again, clear its Call_Summarised_At__c). %s is the SystemModstamp
+// to read after.
 const callQuery = `SELECT Id, SystemModstamp, Dialpad__CallId__c, Dialpad__ParentObjectId__c, Dialpad__Linked_Task_ID__c,
   OwnerId, Dialpad__Time_of_Call__c, Dialpad__CallDurationInSeconds__c
 FROM Dialpad__Call_Log__c
@@ -29,6 +31,7 @@ WHERE SystemModstamp > %s
   AND Dialpad__CallDurationInSeconds__c >= 60
   AND Dialpad__ObjectName__c != 'Anonymous'
   AND (NOT Dialpad__Subject__c LIKE '%%Missed%%')
+  AND Call_Summarised_At__c = null
 ORDER BY SystemModstamp, Id`
 
 type callRow struct {

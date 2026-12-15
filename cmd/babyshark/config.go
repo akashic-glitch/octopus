@@ -28,6 +28,11 @@ type config struct {
 	StartFrom      time.Time     // START_FROM (RFC 3339), used only with no saved state; default now
 	HTTPAddr       string        // HTTP_ADDR, default :8080
 	LogLevel       string        // LOG_LEVEL: debug, info (default), warn, error
+	// Writer is WRITER: dry-run (default) logs what it would write and
+	// writes nothing; salesforce writes Baby Shark's fields on the call log.
+	// Dry run is the default because a summary written marks the call done:
+	// the real summariser would skip it.
+	Writer string
 }
 
 func loadConfig(getenv func(string) string, now time.Time) (config, error) {
@@ -68,6 +73,10 @@ func loadConfig(getenv func(string) string, now time.Time) (config, error) {
 		StartFrom:      now,
 		HTTPAddr:       get("HTTP_ADDR", ":8080"),
 		LogLevel:       get("LOG_LEVEL", "info"),
+		Writer:         get("WRITER", "dry-run"),
+	}
+	if c.Writer != "dry-run" && c.Writer != "salesforce" {
+		errs = append(errs, errors.New("WRITER: want dry-run or salesforce"))
 	}
 	n, err := strconv.Atoi(get("MAX_ATTEMPTS", "5"))
 	if err != nil || n <= 0 {

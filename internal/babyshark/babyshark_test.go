@@ -240,7 +240,7 @@ func TestCallsSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"WHERE SystemModstamp > 2026-12-14T01:00:00Z", "NOT Dialpad__Subject__c LIKE '%Missed%'",
-		"Dialpad__CallDurationInSeconds__c >= 60", "ORDER BY SystemModstamp, Id"} {
+		"Dialpad__CallDurationInSeconds__c >= 60", "Call_Summarised_At__c = null", "ORDER BY SystemModstamp, Id"} {
 		if !strings.Contains(soql, want) {
 			t.Errorf("soql lacks %q:\n%s", want, soql)
 		}

@@ -2,8 +2,9 @@
 // call's transcript from Dialpad, summarises and classifies it, and writes
 // the result back to Salesforce. See "Baby Shark" in CLAUDE.md.
 //
-// Current stage: a dummy summariser, and a dry-run writer that writes
-// nothing (Baby Shark's Task fields aren't agreed yet).
+// Current stage: a dummy summariser. WRITER chooses between a dry run that
+// writes nothing (the default) and writing Baby Shark's own fields on the
+// call log.
 package main
 
 import (
@@ -58,11 +59,15 @@ func run() error {
 	sf := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
 
 	summariser := babyshark.Dummy{}
+	var writer babyshark.Writer = babyshark.DryRun{Log: log}
+	if cfg.Writer == "salesforce" {
+		writer = &babyshark.SalesforceWriter{Client: sf}
+	}
 	poller := &babyshark.Poller{
 		Calls:          &babyshark.SalesforceCalls{Client: sf},
 		Transcripts:    &dialpad.Client{HTTP: &http.Client{Timeout: 60 * time.Second}, BaseURL: cfg.DialpadBaseURL, APIKey: cfg.DialpadAPIKey},
 		Summariser:     summariser,
-		Writer:         babyshark.DryRun{Log: log},
+		Writer:         writer,
 		State:          checkpoint.File[babyshark.State]{Path: filepath.Join(cfg.StateDir, "calls.json")},
 		Interval:       cfg.PollInterval,
 		Overlap:        cfg.Overlap,
@@ -86,7 +91,7 @@ func run() error {
 		}
 	}()
 
-	log.Info("baby shark started", "poll_interval", cfg.PollInterval.String(), "summariser", summariser.Model(), "writer", "dry run")
+	log.Info("baby shark started", "poll_interval", cfg.PollInterval.String(), "summariser", summariser.Model(), "writer", cfg.Writer)
 	err = poller.Run(ctx)
 
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)

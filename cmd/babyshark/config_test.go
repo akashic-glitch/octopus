@@ -18,17 +18,17 @@ func TestConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.SFLoginURL != "https://example.my.salesforce.com" || c.Overlap != 15*time.Minute || c.TranscriptWait != 24*time.Hour ||
-		c.StateDir != "/data" || !c.StartFrom.Equal(now) || c.DialpadBaseURL != "https://dialpad.com" {
+		c.StateDir != "/data" || !c.StartFrom.Equal(now) || c.DialpadBaseURL != "https://dialpad.com" || c.Writer != "dry-run" {
 		t.Errorf("config %+v", c)
 	}
 }
 
 func TestConfigErrors(t *testing.T) {
 	_, err := loadConfig(env(map[string]string{
-		"SF_LOGIN_URL": "http://example.com", "KEEP": "1h", "MAX_ATTEMPTS": "0",
+		"SF_LOGIN_URL": "http://example.com", "KEEP": "1h", "MAX_ATTEMPTS": "0", "WRITER": "yes",
 	}), time.Now())
 	for _, want := range []string{"SF_CLIENT_ID is required", "DIALPAD_API_KEY is required", "SF_LOGIN_URL must be",
-		"KEEP: must be at least", "MAX_ATTEMPTS"} {
+		"KEEP: must be at least", "MAX_ATTEMPTS", "WRITER"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q in %v", want, err)
 		}
