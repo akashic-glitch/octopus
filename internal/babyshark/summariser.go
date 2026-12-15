@@ -78,25 +78,38 @@ type summariserOutput struct {
 	Excerpts       []string `json:"excerpts"`
 }
 
-func (m *ModelSummariser) Summarise(ctx context.Context, in Input) (Summary, error) {
-	timeout, maxTokens := m.Timeout, m.MaxTokens
-	if timeout == 0 {
-		timeout = 120 * time.Second
-	}
+// Request is the request Summarise would send for a call: what the model
+// sees, pseudonymised. The preview command prints it. Health information:
+// never log it.
+func (m *ModelSummariser) Request(in Input) llm.Request {
+	req, _, _ := m.prepare(in)
+	return req
+}
+
+func (m *ModelSummariser) prepare(in Input) (llm.Request, *pseudo.Pseudonymiser, *pseudo.Doc) {
+	maxTokens := m.MaxTokens
 	if maxTokens == 0 {
 		maxTokens = 16384
 	}
 	p := pseudo.New(callPeople(in))
 	doc := p.Apply(in.Transcript.Text())
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	resp, err := m.Client.Complete(ctx, llm.Request{
+	return llm.Request{
 		System:    summariserInstructions,
 		User:      fmt.Sprintf("A %d-minute call.\n\nTranscript:\n%s", (in.Call.Seconds+30)/60, doc.Text),
 		Schema:    summariserSchema(),
 		MaxTokens: maxTokens,
-	})
+	}, p, doc
+}
+
+func (m *ModelSummariser) Summarise(ctx context.Context, in Input) (Summary, error) {
+	timeout := m.Timeout
+	if timeout == 0 {
+		timeout = 120 * time.Second
+	}
+	req, p, doc := m.prepare(in)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := m.Client.Complete(ctx, req)
 	if err != nil {
 		return Summary{}, err
 	}

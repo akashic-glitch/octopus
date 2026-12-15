@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,6 +29,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "preview" {
+		if err := runPreview(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		slog.Error("baby shark stopped", "error", err.Error())
 		os.Exit(1)
@@ -49,27 +57,15 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Sign in now, to fail fast on bad credentials and learn the instance URL.
-	hc := &http.Client{Timeout: 60 * time.Second}
-	tokens := &salesforce.ClientCredentials{
-		LoginURL: cfg.SFLoginURL, ClientID: cfg.SFClientID, ClientSecret: cfg.SFClientSecret, HTTP: hc,
+	sf, err := connect(ctx, cfg)
+	if err != nil {
+		return err
 	}
-	if _, err := tokens.Refresh(ctx); err != nil {
-		return errors.New("salesforce sign-in failed: " + safeerr.Describe(err))
-	}
-	sf := &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}
 
 	var summariser babyshark.Summariser = babyshark.Dummy{}
 	var clients babyshark.Clients // only the model needs the client's name
 	if cfg.Summariser == "openrouter" {
-		summariser = &babyshark.ModelSummariser{Client: &llm.OpenRouter{
-			HTTP:            &http.Client{Timeout: 150 * time.Second}, // the summariser's own timeout is shorter
-			BaseURL:         cfg.OpenRouterBaseURL,
-			APIKey:          cfg.OpenRouterAPIKey,
-			ModelName:       cfg.OpenRouterModel,
-			Providers:       cfg.OpenRouterProviders,
-			ReasoningEffort: cfg.ModelReasoningEffort,
-		}, MaxTokens: cfg.ModelMaxTokens}
+		summariser = modelSummariser(cfg)
 		clients = &babyshark.SalesforceClients{Client: sf}
 	}
 	var writer babyshark.Writer = babyshark.DryRun{Log: log}
@@ -116,6 +112,57 @@ func run() error {
 		return nil
 	}
 	return err
+}
+
+// connect signs in to Salesforce as Baby Shark's integration user, to fail
+// fast on bad credentials and learn the instance URL.
+func connect(ctx context.Context, cfg config) (*salesforce.Client, error) {
+	hc := &http.Client{Timeout: 60 * time.Second}
+	tokens := &salesforce.ClientCredentials{
+		LoginURL: cfg.SFLoginURL, ClientID: cfg.SFClientID, ClientSecret: cfg.SFClientSecret, HTTP: hc,
+	}
+	if _, err := tokens.Refresh(ctx); err != nil {
+		return nil, errors.New("salesforce sign-in failed: " + safeerr.Describe(err))
+	}
+	return &salesforce.Client{HTTP: hc, InstanceURL: tokens.InstanceURL(), Version: cfg.SFAPIVersion, Tokens: tokens}, nil
+}
+
+// modelSummariser is the model summariser through OpenRouter. With
+// SUMMARISER=dummy it has no model client: it can build requests (for the
+// preview) but not send them.
+func modelSummariser(cfg config) *babyshark.ModelSummariser {
+	if cfg.Summariser != "openrouter" {
+		return &babyshark.ModelSummariser{}
+	}
+	return &babyshark.ModelSummariser{Client: &llm.OpenRouter{
+		HTTP:            &http.Client{Timeout: 150 * time.Second}, // the summariser's own timeout is shorter
+		BaseURL:         cfg.OpenRouterBaseURL,
+		APIKey:          cfg.OpenRouterAPIKey,
+		ModelName:       cfg.OpenRouterModel,
+		Providers:       cfg.OpenRouterProviders,
+		ReasoningEffort: cfg.ModelReasoningEffort,
+	}, MaxTokens: cfg.ModelMaxTokens}
+}
+
+// runPreview prints what the model would be sent for one call: see preview.
+func runPreview(args []string) error {
+	cfg, err := loadConfig(os.Getenv, time.Now())
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	sf, err := connect(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	return preview(ctx, os.Stdout, previewDeps{
+		Calls:       &babyshark.SalesforceCalls{Client: sf},
+		Transcripts: &dialpad.Client{HTTP: &http.Client{Timeout: 60 * time.Second}, BaseURL: cfg.DialpadBaseURL, APIKey: cfg.DialpadAPIKey},
+		Clients:     &babyshark.SalesforceClients{Client: sf},
+		Summariser:  modelSummariser(cfg),
+		CanCall:     cfg.Summariser == "openrouter",
+	}, args)
 }
 
 // healthHandler serves /healthz: 200 while polls are succeeding (or during

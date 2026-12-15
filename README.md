@@ -178,3 +178,18 @@ the notes themselves.
 
 `scripts/seed-notes.sh <sandbox alias>` creates synthetic clients, notes and
 assessments to try it on.
+
+Baby Shark has the same for one call (settings as for running it, e.g.
+`set -a; . ./.env.babyshark.sandbox; set +a`):
+
+```sh
+go run ./cmd/babyshark preview <call log Id>           # what the model would be sent
+go run ./cmd/babyshark preview --model <call log Id>   # and what would be written (SUMMARISER=openrouter)
+```
+
+It prints the call's transcript, pseudonymised as in a real run, with the
+system prompt; `--model` also calls the model and prints the relevance,
+classification, summary and excerpts, with names put back. Nothing is
+written to Salesforce. This is how the privacy officer examines the
+pseudonymisation (CLAUDE.md, decision 2026-12-15). The output is health
+information: handle it like the call itself.
