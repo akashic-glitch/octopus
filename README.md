@@ -140,7 +140,8 @@ Octopus only:
 
 1. External Client App with OAuth, **client credentials flow** enabled, run-as
    a dedicated integration user.
-2. Permission set for that user:
+2. Permission set for that user: `Octopus` (in source since 2026-12-15;
+   retrieved from the sandbox, where it was made by hand):
    - Read: `maica_cc__Participant_Note__c` (Notes, Contact, Appointment Date),
      Contact (AccountId, FirstName, LastName), User (FirstName, LastName),
      Account, `Suggestion_Action_Type__mdt`, `Staff__c` (User__c, Inactive__c).
@@ -156,6 +157,31 @@ Octopus only:
    fields on Account. Regenerate it with `scripts/gen-sources-permset.py <org>` after
    fields are added (a field the user can't read is silently not sent), then
    deploy it and assign it to the integration user.
+
+### Deploying to production
+
+The production org's alias is `vc`. Every registry type in source is
+**Shadow**: a deploy sets production's modes to what the files say, so change
+a file before deploying if a type should be Live (the sandbox has them all
+Live).
+
+1. By hand first: the `octopus` and `babyshark` integration users, each with
+   the **Salesforce API Integration** permission set licence, and their
+   External Client Apps (client credentials, run-as that user).
+2. Deploy everything, dry run first. Name our test classes: `RunLocalTests`
+   would also run every other test in the org.
+   ```sh
+   cd salesforce
+   T="--test-level RunSpecifiedTests --tests SuggestionServiceTest --tests SuggestionPanelControllerTest --tests SuggestionTriggerHandlerTest --tests CallSummaryControllerTest"
+   sf project deploy start --dry-run --target-org vc --source-dir force-app $T
+   sf project deploy start           --target-org vc --source-dir force-app $T
+   ```
+3. Then by hand: assign `Octopus` and `Octopus_Sources` to the octopus user,
+   `Baby_Shark` to the babyshark user, `Call_Summary_Read` to staff and
+   `Suggestion_Sample_Review` to whoever reviews samples; place the review
+   panel (Account page), Suggestion Changes (Suggestion page) and Call Summary
+   (Task page, above Dialpad Ai) in Lightning App Builder; check Dialpad's
+   package licence is site-wide, as in the sandbox.
 
 ## Run locally
 
