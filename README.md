@@ -183,6 +183,14 @@ Live).
    (Task page, above Dialpad Ai) in Lightning App Builder; check Dialpad's
    package licence is site-wide, as in the sandbox.
 
+To deploy only Baby Shark's parts (its fields, value set, permission sets and
+the Call Summary component, nothing of Octopus's), for instance after a
+change to its permission set:
+```sh
+scripts/deploy-babyshark.sh vc            # dry run
+scripts/deploy-babyshark.sh vc --deploy
+```
+
 ## Run locally
 
 ```sh
