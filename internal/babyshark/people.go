@@ -55,42 +55,42 @@ func (s *SalesforcePeople) CallPeople(ctx context.Context, call Call) (CallPeopl
 		}
 	}
 
-	accountID := ""
-	switch id := call.ParentID; {
+	// The client's Account: the parent itself, or for a Contact, the Person
+	// Account whose person contact it is. Found by PersonContactId, since
+	// Baby Shark can't read Contact.AccountId.
+	id := call.ParentID
+	var where string
+	switch {
 	case !validID(id):
 		return p, nil
 	case strings.HasPrefix(id, "001"):
-		accountID = id
+		where = "Id = " + salesforce.Quote(id)
 	case strings.HasPrefix(id, "003"):
-		cs, err := salesforce.Query[struct {
-			personRef
-			AccountID *string `json:"AccountId"`
-			Account   *struct {
-				IsPersonAccount bool `json:"IsPersonAccount"`
-			} `json:"Account"`
-		}](ctx, s.Client, "SELECT FirstName, LastName, AccountId, Account.IsPersonAccount FROM Contact WHERE Id = "+salesforce.Quote(id))
-		if err != nil || len(cs) == 0 {
-			return p, err
-		}
-		if cs[0].Account == nil || !cs[0].Account.IsPersonAccount {
-			p.Client = cs[0].personRef.name() // a Contact that isn't a client's: its name only
-			return p, nil
-		}
-		accountID = deref(cs[0].AccountID)
+		where = "PersonContactId = " + salesforce.Quote(id)
 	default:
 		return p, nil
 	}
-
-	fields := []string{"Name", "FirstName", "LastName", "IsPersonAccount"}
+	fields := []string{"Id", "Name", "FirstName", "LastName", "IsPersonAccount"}
 	for _, c := range accountContacts {
 		fields = append(fields, c.rel+".FirstName", c.rel+".LastName")
 	}
 	rows, err := salesforce.Query[map[string]any](ctx, s.Client,
-		"SELECT "+strings.Join(fields, ", ")+" FROM Account WHERE Id = "+salesforce.Quote(accountID))
-	if err != nil || len(rows) == 0 {
+		"SELECT "+strings.Join(fields, ", ")+" FROM Account WHERE "+where)
+	if err != nil {
 		return p, err
 	}
+	if len(rows) == 0 {
+		if strings.HasPrefix(id, "003") { // a Contact that isn't a client: its own name only
+			cs, err := salesforce.Query[personRef](ctx, s.Client, "SELECT FirstName, LastName FROM Contact WHERE Id = "+salesforce.Quote(id))
+			if err != nil || len(cs) == 0 {
+				return p, err
+			}
+			p.Client = cs[0].name()
+		}
+		return p, nil
+	}
 	acct := rows[0]
+	accountID := str(acct["Id"])
 	if person, _ := acct["IsPersonAccount"].(bool); !person {
 		p.Client = Name{Full: str(acct["Name"])} // a business Account has a Name only
 		return p, nil

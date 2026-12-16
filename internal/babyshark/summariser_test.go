@@ -166,17 +166,22 @@ func TestSalesforcePeople(t *testing.T) {
 		switch {
 		case strings.Contains(q, "FROM User"):
 			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Jo","LastName":"Bloggs"}]}`))
-		case strings.Contains(q, "FROM Contact WHERE Id = '003000000000001AAA'"):
-			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Edith","LastName":"Carrow","AccountId":"001000000000001AAA","Account":{"IsPersonAccount":true}}]}`))
-		case strings.Contains(q, "FROM Contact"):
-			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Acme","LastName":"Pharmacy","AccountId":"001000000000009AAA","Account":{"IsPersonAccount":false}}]}`))
+		case strings.Contains(q, "AccountId FROM Contact"):
+			t.Errorf("Baby Shark can't read Contact.AccountId: %s", q)
+		case strings.Contains(q, "FROM Contact WHERE Id = '003000000000002AAA'"):
+			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Acme","LastName":"Pharmacy"}]}`))
+		case strings.Contains(q, "FROM Account WHERE PersonContactId = '003000000000002AAA'"):
+			w.Write([]byte(`{"done":true,"records":[]}`))
 		case strings.Contains(q, "FROM AccountContactRelation"):
 			w.Write([]byte(`{"done":true,"records":[
 			  {"Contact":{"FirstName":"Susan","LastName":"Pike"},"Relationship_to_Client__c":"Child;Other Family"},
 			  {"Contact":{"FirstName":"Edith","LastName":"Carrow"},"Relationship_to_Client__c":"Self"},
 			  {"Contact":{"FirstName":"Bo","LastName":"Ng"},"Relationship_to_Client__c":null}]}`))
 		case strings.Contains(q, "FROM Account"):
-			w.Write([]byte(`{"done":true,"records":[{"Name":"Edith Carrow","FirstName":"Edith","LastName":"Carrow","IsPersonAccount":true,
+			if !strings.Contains(q, "WHERE PersonContactId = '003000000000001AAA'") {
+				t.Errorf("account query %s", q)
+			}
+			w.Write([]byte(`{"done":true,"records":[{"Id":"001000000000001AAA","Name":"Edith Carrow","FirstName":"Edith","LastName":"Carrow","IsPersonAccount":true,
 			  "GP__r":{"FirstName":"Anita","LastName":"Patel"},"Primary_Contact__r":null,"Alt_Contact__r":{"FirstName":null,"LastName":null},
 			  "Preferred_Contact__r":null,"Referral_Contact__r":{"FirstName":"Rob","LastName":"Lee"}}]}`))
 		default:
@@ -209,7 +214,7 @@ func TestSalesforcePeople(t *testing.T) {
 	// A Contact that isn't a client's: its own name only. A queue owner and a bad Id: nothing.
 	soql = nil
 	p, err = s.CallPeople(context.Background(), Call{ParentID: "003000000000002AAA", OwnerID: "00G000000000001AAA"})
-	if err != nil || p.Client != (Name{First: "Acme", Last: "Pharmacy"}) || !p.Owner.IsZero() || len(p.Related) != 0 || len(soql) != 1 {
+	if err != nil || p.Client != (Name{First: "Acme", Last: "Pharmacy"}) || !p.Owner.IsZero() || len(p.Related) != 0 || len(soql) != 2 {
 		t.Errorf("non-client contact: %+v %v %q", p, err, soql)
 	}
 	if p, err := s.CallPeople(context.Background(), Call{ParentID: "001' OR Id != '"}); err != nil || !p.Client.IsZero() {
