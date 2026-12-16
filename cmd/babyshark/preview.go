@@ -13,6 +13,13 @@ import (
 	"octopus/internal/safeerr"
 )
 
+func yesNo(b bool) string {
+	if b {
+		return "found"
+	}
+	return "not found"
+}
+
 const previewUsage = `usage: babyshark preview [--model] [--user-only] <call log Id>
 
 Prints what Baby Shark's model would be sent for one call: the call's
@@ -35,7 +42,7 @@ type previewCalls interface {
 type previewDeps struct {
 	Calls       previewCalls
 	Transcripts babyshark.Transcripts
-	Clients     babyshark.Clients
+	People      babyshark.People
 	// Summariser builds the request; with --model it's also called, so it
 	// needs a model client then.
 	Summariser *babyshark.ModelSummariser
@@ -78,14 +85,14 @@ func preview(ctx context.Context, w io.Writer, d previewDeps, args []string) err
 		return fmt.Errorf("getting the transcript: %s", safeerr.Describe(err))
 	}
 	in := babyshark.Input{Call: call, Transcript: tr}
-	if call.ParentID != "" {
-		if in.Client, err = d.Clients.ClientName(ctx, call.ParentID); err != nil {
-			return fmt.Errorf("reading the client's name: %s", safeerr.Describe(err))
-		}
+	if in.People, err = d.People.CallPeople(ctx, call); err != nil {
+		return fmt.Errorf("reading the call's people: %s", safeerr.Describe(err))
 	}
-	if in.Client == (babyshark.ClientName{}) {
+	if in.People.Client.IsZero() {
 		fmt.Fprintln(w, "Note: no client name found on the call log's parent record, so the client isn't replaced unless they speak.")
 	}
+	fmt.Fprintf(w, "Names from Salesforce: client %s, call owner %s, %d from the client's record (GP, contacts, relatives).\n\n",
+		yesNo(!in.People.Client.IsZero()), yesNo(!in.People.Owner.IsZero()), len(in.People.Related))
 
 	req := d.Summariser.Request(in)
 	if !*userOnly {

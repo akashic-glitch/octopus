@@ -17,7 +17,7 @@ import (
 // A synthetic call: the client, a staff member and the client's daughter.
 var testCall = Input{
 	Call:   Call{LogID: "a1", Seconds: 240},
-	Client: ClientName{First: "Edith", Last: "Carrow"},
+	People: CallPeople{Client: Name{First: "Edith", Last: "Carrow"}},
 	Transcript: dialpad.Transcript{Lines: []dialpad.Line{
 		{Speaker: "Jo Bloggs", Staff: true, Text: "Hello, it's Jo from the office. Is that Edith?"},
 		{Speaker: "Edith Carrow", Text: "Yes. Jo, I had a fall on Tuesday, my daughter Susan Pike found me."},
@@ -108,45 +108,111 @@ func TestModelSummariserIgnoresExcerptsOfIrrelevantCall(t *testing.T) {
 
 func TestCallPeople(t *testing.T) {
 	in := testCall
-	in.Transcript.Lines = append(in.Transcript.Lines, dialpad.Line{Speaker: "+61 412 345 678", Text: "Hello?"})
-	got := callPeople(in)
-	var roles []string
-	for _, p := range got {
-		roles = append(roles, string(p.Role)+":"+p.Names[0])
+	in.People.Owner = Name{First: "Jo", Last: "Bloggs"} // also a speaker: listed once
+	in.People.Related = []Related{
+		{Name: Name{First: "Anita", Last: "Patel"}, Note: "the client's GP"},
+		{Name: Name{First: "Susan", Last: "Pike"}, Note: "the client's child"}, // also a speaker
+	}
+	in.Transcript.Lines = append(in.Transcript.Lines, dialpad.Line{Speaker: "+61 412 345 678", Text: "Hello?"},
+		dialpad.Line{Speaker: "Kim Lee", Staff: true, Text: "Hi."})
+	var got []string
+	for _, p := range callPeople(in) {
+		got = append(got, string(p.Role)+":"+p.Names[0]+":"+p.Note)
 	}
 	// The client speaking isn't added again; a number isn't a name.
-	if want := "CLIENT:Edith Carrow STAFF:Jo Bloggs CONTACT:Susan Pike"; strings.Join(roles, " ") != want {
-		t.Errorf("people %v", roles)
+	want := "CLIENT:Edith Carrow: STAFF:Jo Bloggs: CONTACT:Anita Patel:the client's GP CONTACT:Susan Pike:the client's child STAFF:Kim Lee:"
+	if strings.Join(got, " ") != want {
+		t.Errorf("people\n got %v\nwant %s", got, want)
 	}
 }
 
-func TestClientName(t *testing.T) {
+func TestWhoIsWhoAndAddresses(t *testing.T) {
+	in := testCall
+	in.People.Related = []Related{
+		{Name: Name{First: "Anita", Last: "Patel"}, Note: "the client's GP"},
+		{Name: Name{First: "Susan", Last: "Pike"}, Note: "the client's child"},
+		{Name: Name{First: "Rob", Last: "Ng"}, Note: "the client's primary contact"}, // not mentioned: not listed
+	}
+	in.Transcript.Lines = append(in.Transcript.Lines,
+		dialpad.Line{Speaker: "Susan Pike", Text: "Dr Patel at 210 Great Western Hwy saw her. Anita said rest."})
+	fake := &llmtest.Fake{Respond: llmtest.Returns(map[string]any{
+		"relevant": false, "classification": "Other", "summary": "x", "excerpts": []string{},
+	})}
+	if _, err := (&ModelSummariser{Client: fake}).Summarise(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	user := fake.Requests[0].User
+	for _, want := range []string{"Who some of the people are:\n- [CONTACT_1]: the client's GP\n- [CONTACT_2]: the client's child\n\nTranscript:",
+		"[CONTACT_2]: Dr [CONTACT_1] at [ADDRESS_1] saw her. [CONTACT_1] said rest."} {
+		if !strings.Contains(user, want) {
+			t.Errorf("user message lacks %q:\n%s", want, user)
+		}
+	}
+	for _, leak := range []string{"Patel", "Anita", "Great Western", "Rob", "primary contact"} {
+		if strings.Contains(user, leak) {
+			t.Errorf("%q in the user message", leak)
+		}
+	}
+	if fake.Requests[0].System == "" || !strings.Contains(fake.Requests[0].System, "[ADDRESS_1]") {
+		t.Error("system prompt doesn't explain [ADDRESS_n]")
+	}
+}
+
+func TestSalesforcePeople(t *testing.T) {
 	var soql []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("q")
 		soql = append(soql, q)
-		if strings.Contains(q, "FROM Account") {
-			w.Write([]byte(`{"done":true,"records":[{"Name":"Edith Carrow","FirstName":"Edith","LastName":"Carrow"}]}`))
-			return
+		switch {
+		case strings.Contains(q, "FROM User"):
+			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Jo","LastName":"Bloggs"}]}`))
+		case strings.Contains(q, "FROM Contact WHERE Id = '003000000000001AAA'"):
+			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Edith","LastName":"Carrow","AccountId":"001000000000001AAA","Account":{"IsPersonAccount":true}}]}`))
+		case strings.Contains(q, "FROM Contact"):
+			w.Write([]byte(`{"done":true,"records":[{"FirstName":"Acme","LastName":"Pharmacy","AccountId":"001000000000009AAA","Account":{"IsPersonAccount":false}}]}`))
+		case strings.Contains(q, "FROM AccountContactRelation"):
+			w.Write([]byte(`{"done":true,"records":[
+			  {"Contact":{"FirstName":"Susan","LastName":"Pike"},"Relationship_to_Client__c":"Child;Other Family"},
+			  {"Contact":{"FirstName":"Edith","LastName":"Carrow"},"Relationship_to_Client__c":"Self"},
+			  {"Contact":{"FirstName":"Bo","LastName":"Ng"},"Relationship_to_Client__c":null}]}`))
+		case strings.Contains(q, "FROM Account"):
+			w.Write([]byte(`{"done":true,"records":[{"Name":"Edith Carrow","FirstName":"Edith","LastName":"Carrow","IsPersonAccount":true,
+			  "GP__r":{"FirstName":"Anita","LastName":"Patel"},"Primary_Contact__r":null,"Alt_Contact__r":{"FirstName":null,"LastName":null},
+			  "Preferred_Contact__r":null,"Referral_Contact__r":{"FirstName":"Rob","LastName":"Lee"}}]}`))
+		default:
+			t.Errorf("unexpected query %s", q)
 		}
-		w.Write([]byte(`{"done":true,"records":[]}`))
 	}))
 	defer srv.Close()
-	c := &SalesforceClients{Client: &salesforce.Client{HTTP: srv.Client(), InstanceURL: srv.URL, Version: "v64.0", Tokens: staticTokens{}}}
-	n, err := c.ClientName(context.Background(), "001000000000001AAA")
-	if err != nil || n.First != "Edith" || n.Last != "Carrow" {
-		t.Errorf("account: %+v %v", n, err)
+	s := &SalesforcePeople{Client: &salesforce.Client{HTTP: srv.Client(), InstanceURL: srv.URL, Version: "v64.0", Tokens: staticTokens{}}}
+
+	// Through the client's person contact.
+	p, err := s.CallPeople(context.Background(), Call{ParentID: "003000000000001AAA", OwnerID: "005000000000001AAA"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	n, err = c.ClientName(context.Background(), "003000000000001AAA")
-	if err != nil || n != (ClientName{}) {
-		t.Errorf("missing contact: %+v %v", n, err)
+	if p.Client != (Name{First: "Edith", Last: "Carrow"}) || p.Owner != (Name{First: "Jo", Last: "Bloggs"}) {
+		t.Errorf("client %+v owner %+v", p.Client, p.Owner)
 	}
-	for _, id := range []string{"", "00T000000000001AAA", "001' OR Id != '"} {
-		if n, err := c.ClientName(context.Background(), id); err != nil || n != (ClientName{}) {
-			t.Errorf("%q: %+v %v", id, n, err)
-		}
+	var related []string
+	for _, r := range p.Related {
+		related = append(related, r.Name.First+":"+r.Note)
 	}
-	if len(soql) != 2 {
-		t.Errorf("%d queries, want 2: %q", len(soql), soql)
+	want := "Anita:the client's GP|Rob:the person who referred the client|Susan:the client's child and other family|Edith:|Bo:"
+	if strings.Join(related, "|") != want {
+		t.Errorf("related\n got %s\nwant %s", strings.Join(related, "|"), want)
+	}
+	if q := strings.Join(soql, "\n"); strings.Contains(q, "IsActive") || strings.Contains(q, "IsDirect") {
+		t.Errorf("relations query uses fields Baby Shark can't read: %q", soql)
+	}
+
+	// A Contact that isn't a client's: its own name only. A queue owner and a bad Id: nothing.
+	soql = nil
+	p, err = s.CallPeople(context.Background(), Call{ParentID: "003000000000002AAA", OwnerID: "00G000000000001AAA"})
+	if err != nil || p.Client != (Name{First: "Acme", Last: "Pharmacy"}) || !p.Owner.IsZero() || len(p.Related) != 0 || len(soql) != 1 {
+		t.Errorf("non-client contact: %+v %v %q", p, err, soql)
+	}
+	if p, err := s.CallPeople(context.Background(), Call{ParentID: "001' OR Id != '"}); err != nil || !p.Client.IsZero() {
+		t.Errorf("bad id: %+v %v", p, err)
 	}
 }

@@ -1,6 +1,36 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
-    <description>Baby Shark integration user: read the Dialpad call logs it summarises and write its own fields on them, nothing else; read Accounts and Contacts for the client's name only, to replace it before the transcript goes to a model. It has no access to Task.</description>
+    <description>Baby Shark integration user: read Dialpad call logs and write its own fields on them, nothing else. Reads names only (client, GP, contacts, relatives, call owner) to replace them before a model sees the transcript. No access to Task.</description>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Account.Alt_Contact__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Account.GP__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Account.Preferred_Contact__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Account.Primary_Contact__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>Account.Referral_Contact__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
+    <fieldPermissions>
+        <editable>false</editable>
+        <field>AccountContactRelation.Relationship_to_Client__c</field>
+        <readable>true</readable>
+    </fieldPermissions>
     <fieldPermissions>
         <editable>true</editable>
         <field>Dialpad__Call_Log__c.Call_Classification__c</field>

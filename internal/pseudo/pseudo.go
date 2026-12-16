@@ -36,10 +36,13 @@ const (
 
 // Person is someone whose name is replaced. Names are the forms to look for
 // (see Names); the first is used when the model mentions the person but no
-// form of their name appears in the text.
+// form of their name appears in the text. Note optionally says who they are
+// ("the client's GP", "the client's daughter"), for the prompt to explain
+// their token without their name (see Notes).
 type Person struct {
 	Role  Role
 	Names []string
+	Note  string
 }
 
 // Names returns the forms of a name to replace: full name, first name, last
@@ -92,6 +95,8 @@ type Pseudonymiser struct {
 	fallback map[string]string // token -> the person's first name form
 	seen     map[string]string // token -> the first original text it replaced
 	ids      map[string]string // original identifier -> token
+	address  map[string]string // an address (lower case, single spaces) -> token
+	notes    map[string]string // token -> who the person is
 }
 
 type namePattern struct {
@@ -113,7 +118,7 @@ type surnamePattern struct {
 // people goes to the first of them.
 func New(people []Person) *Pseudonymiser {
 	p := &Pseudonymiser{fallback: map[string]string{}, seen: map[string]string{}, ids: map[string]string{},
-		relative: map[string]string{}}
+		relative: map[string]string{}, address: map[string]string{}, notes: map[string]string{}}
 	count := map[Role]int{}
 	for _, person := range people {
 		if len(person.Names) == 0 {
@@ -125,6 +130,9 @@ func New(people []Person) *Pseudonymiser {
 			token = "[CLIENT]"
 		}
 		p.fallback[token] = person.Names[0]
+		if person.Note != "" {
+			p.notes[token] = person.Note
+		}
 		if person.Role == Client {
 			p.addSurname(token, person.Names)
 		}
@@ -252,6 +260,16 @@ func wordBefore(text string, pos int) string {
 	return strings.ToLower(before[i+1:])
 }
 
+// Notes returns who each person with a Note is, by token, for the prompt to
+// explain. It says nothing about anyone's name.
+func (p *Pseudonymiser) Notes() map[string]string {
+	out := make(map[string]string, len(p.notes))
+	for t, n := range p.notes {
+		out[t] = n
+	}
+	return out
+}
+
 // Tokens returns the tokens given to people, for the prompt to explain.
 func (p *Pseudonymiser) Tokens() []string {
 	out := make([]string, 0, len(p.fallback))
@@ -266,7 +284,37 @@ var (
 	emailRE  = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	numberRE = regexp.MustCompile(`\+?\d[\d -]*\d`)                                    // phone, Medicare, NDIS numbers: kept if 8+ digits
 	dateRE   = regexp.MustCompile(`^(\d{1,2}[- ]\d{1,2}[- ]\d{4}|\d{4}-\d{2}-\d{2})$`) // dates aren't identifiers
-	tokenRE  = regexp.MustCompile(`\[(?:CLIENT|FAMILY|STAFF|CONTACT|ID)(?:_\d+)?\]`)
+	tokenRE  = regexp.MustCompile(`\[(?:CLIENT|FAMILY|STAFF|CONTACT|ID|ADDRESS)(?:_\d+)?\]`)
+)
+
+// Street addresses become [ADDRESS_n]. They're found by shape, not looked
+// up, so an address Salesforce doesn't hold (a GP practice, a daughter's
+// house) is caught too:
+//   - a street number (with an optional unit: "unit 4/", "4/", "12A",
+//     "12-14"), one to three capitalised words, and a street type in any
+//     case: "12 High Street", "4/7 Banksia cres". The street's name must be
+//     capitalised: in lower case, "walked 2 blocks down the road" would
+//     match;
+//   - with no number, one to three capitalised words and a capitalised
+//     street type that's rarely anything else: "Banksia Crescent", "Main
+//     Road". Leading words that only start a sentence ("Then", "At") are
+//     left out.
+//
+// An address is matched within one line, so a number ending one field of a
+// form can't join the next field's label.
+//
+// Suburbs and towns aren't replaced: they rarely identify anyone alone, and
+// matter for visits and travel. Neither are street names said on their own
+// ("she lives on Banksia").
+var (
+	numberedAddressRE = regexp.MustCompile(
+		`(?:(?i:unit|apartment|apt|flat|villa|u)\.?[ \t]*\d{1,5}[A-Za-z]?[ \t]*[/,]?[ \t]*|\d{1,5}[A-Za-z]?[ \t]*/[ \t]*)?` +
+			`\d{1,5}[A-Za-z]?(?:[ \t]*-[ \t]*\d{1,5}[A-Za-z]?)?[ \t]+` +
+			`(?:\p{Lu}[\p{L}'’-]*[ \t]+){1,3}` +
+			`(?i:street|st|road|rd|avenue|ave|av|crescent|cres|cr|drive|dr|court|ct|place|pl|lane|ln|parade|pde|close|cl|` +
+			`way|terrace|tce|boulevard|blvd|highway|hwy|circuit|cct|grove|gr|square|sq|esplanade|esp|mews|rise|row|walk|loop|glen|promenade)\b`)
+	namedStreetRE = regexp.MustCompile(
+		`(?:\p{Lu}[\p{L}'’-]*[ \t]+){1,3}(?:Street|Road|Avenue|Crescent|Drive|Parade|Terrace|Boulevard|Highway|Circuit|Esplanade|Promenade)\b`)
 )
 
 // Doc is one pseudonymised text.
@@ -305,6 +353,17 @@ func (p *Pseudonymiser) Apply(text string) *Doc {
 	for _, loc := range emailRE.FindAllStringIndex(text, -1) {
 		hits = append(hits, hit{loc[0], loc[1], ""})
 	}
+	for _, loc := range numberedAddressRE.FindAllStringIndex(text, -1) {
+		if wordBoundary(text, loc[0], loc[1]) {
+			hits = append(hits, hit{loc[0], loc[1], addressHit})
+		}
+	}
+	for _, loc := range namedStreetRE.FindAllStringIndex(text, -1) {
+		start := skipSentenceWords(text, loc[0], loc[1])
+		if start < loc[1] && wordBoundary(text, start, loc[1]) {
+			hits = append(hits, hit{start, loc[1], addressHit})
+		}
+	}
 	for _, loc := range numberRE.FindAllStringIndex(text, -1) {
 		m := text[loc[0]:loc[1]]
 		if digits(m) >= 8 && !dateRE.MatchString(m) && wordBoundary(text, loc[0], loc[1]) {
@@ -332,8 +391,11 @@ func (p *Pseudonymiser) Apply(text string) *Doc {
 		}
 		orig := text[h.start:h.end]
 		token := h.token
-		if token == "" {
+		switch token {
+		case "":
 			token = p.idToken(orig)
+		case addressHit:
+			token = p.addressToken(orig)
 		}
 		if _, ok := p.seen[token]; !ok {
 			p.seen[token] = orig
@@ -347,6 +409,33 @@ func (p *Pseudonymiser) Apply(text string) *Doc {
 	b.WriteString(text[last:])
 	d.Text = b.String()
 	return d
+}
+
+// addressHit marks a hit as an address until its token is given.
+const addressHit = "address"
+
+func (p *Pseudonymiser) addressToken(orig string) string {
+	key := strings.ToLower(strings.Join(strings.Fields(orig), " "))
+	if t, ok := p.address[key]; ok {
+		return t
+	}
+	t := fmt.Sprintf("[ADDRESS_%d]", len(p.address)+1)
+	p.address[key] = t
+	return t
+}
+
+// skipSentenceWords moves start past leading words of a match that only
+// start a sentence or a phrase ("Then Main Road", "At Banksia Crescent"),
+// so they stay in the text. It never moves past the last two words (a name
+// and the street type).
+func skipSentenceWords(text string, start, end int) int {
+	for {
+		word, rest, ok := strings.Cut(text[start:end], " ")
+		if !ok || !notFirstNames[strings.ToLower(word)] || len(strings.Fields(rest)) < 2 {
+			return start
+		}
+		start = end - len(strings.TrimLeft(rest, " "))
+	}
 }
 
 func (p *Pseudonymiser) idToken(orig string) string {

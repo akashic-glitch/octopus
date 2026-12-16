@@ -63,10 +63,10 @@ func run() error {
 	}
 
 	var summariser babyshark.Summariser = babyshark.Dummy{}
-	var clients babyshark.Clients // only the model needs the client's name
+	var people babyshark.People // only the model needs people's names
 	if cfg.Summariser == "openrouter" {
 		summariser = modelSummariser(cfg)
-		clients = &babyshark.SalesforceClients{Client: sf}
+		people = &babyshark.SalesforcePeople{Client: sf}
 	}
 	var writer babyshark.Writer = babyshark.DryRun{Log: log}
 	if cfg.Writer == "salesforce" {
@@ -76,7 +76,7 @@ func run() error {
 		Calls:          &babyshark.SalesforceCalls{Client: sf},
 		Transcripts:    &dialpad.Client{HTTP: &http.Client{Timeout: 60 * time.Second}, BaseURL: cfg.DialpadBaseURL, APIKey: cfg.DialpadAPIKey},
 		Summariser:     summariser,
-		Clients:        clients,
+		People:         people,
 		Writer:         writer,
 		State:          checkpoint.File[babyshark.State]{Path: filepath.Join(cfg.StateDir, "calls.json")},
 		Interval:       cfg.PollInterval,
@@ -159,7 +159,7 @@ func runPreview(args []string) error {
 	return preview(ctx, os.Stdout, previewDeps{
 		Calls:       &babyshark.SalesforceCalls{Client: sf},
 		Transcripts: &dialpad.Client{HTTP: &http.Client{Timeout: 60 * time.Second}, BaseURL: cfg.DialpadBaseURL, APIKey: cfg.DialpadAPIKey},
-		Clients:     &babyshark.SalesforceClients{Client: sf},
+		People:      &babyshark.SalesforcePeople{Client: sf},
 		Summariser:  modelSummariser(cfg),
 		CanCall:     cfg.Summariser == "openrouter",
 	}, args)

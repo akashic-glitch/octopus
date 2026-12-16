@@ -61,9 +61,9 @@ type Poller struct {
 	Calls       Calls
 	Transcripts Transcripts
 	Summariser  Summariser
-	// Clients finds the client's name for the summariser; nil leaves it
-	// empty (the dummy doesn't need it).
-	Clients  Clients
+	// People finds the people tied to a call for the summariser; nil
+	// leaves them out (the dummy doesn't need them).
+	People   People
 	Writer   Writer
 	State    StateStore
 	Interval time.Duration
@@ -256,9 +256,9 @@ func (p *Poller) handle(ctx context.Context, cs *CallState) (string, error) {
 		return "", fmt.Errorf("transcript: %w", err)
 	}
 	in := Input{Call: cs.Call, Transcript: tr}
-	if p.Clients != nil && cs.Call.ParentID != "" {
-		if in.Client, err = p.Clients.ClientName(ctx, cs.Call.ParentID); err != nil {
-			return "", fmt.Errorf("client name: %w", err)
+	if p.People != nil {
+		if in.People, err = p.People.CallPeople(ctx, cs.Call); err != nil {
+			return "", fmt.Errorf("people: %w", err)
 		}
 	}
 	sum, err := p.Summariser.Summarise(ctx, in)

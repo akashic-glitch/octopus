@@ -45,25 +45,45 @@ type Transcripts interface {
 	Transcript(ctx context.Context, callID string) (dialpad.Transcript, error)
 }
 
-// ClientName is the name on the call log's parent record (the client, a
-// Person Account, or a Contact). Health information: never log it.
-type ClientName struct {
+// Name is a person's name from Salesforce. Health information: never log
+// it.
+type Name struct {
 	First, Last string
 	Full        string // for a record with no first and last name (a business Account)
 }
 
-// Clients finds the name on a call log's parent record, so it can be
-// replaced before the transcript goes to a model. An Id it can't find, or
-// of another kind of record, gives an empty name and no error.
-type Clients interface {
-	ClientName(ctx context.Context, parentID string) (ClientName, error)
+// IsZero reports whether the name is empty.
+func (n Name) IsZero() bool { return n == Name{} }
+
+// Related is someone on the client's record: their GP, a contact, a
+// relative. Note says who they are ("the client's GP"), from fixed values
+// only (a picklist, a field's meaning), never free text, since it goes to
+// the model as written.
+type Related struct {
+	Name Name
+	Note string
 }
 
-// Input is what a summariser sees. Client and Transcript are health
+// CallPeople are the people Salesforce ties to a call, whose names are
+// replaced before the transcript goes to a model (tier 1 of the broader
+// replacement, CLAUDE.md). Speakers come from the transcript itself.
+type CallPeople struct {
+	Client  Name      // the call log's parent record
+	Owner   Name      // the call log's owner: the staff member whose call it was
+	Related []Related // the GP, contacts and relatives on the client's record
+}
+
+// People finds the people tied to a call. A parent record it can't find,
+// or of another kind, gives no client and no error.
+type People interface {
+	CallPeople(ctx context.Context, call Call) (CallPeople, error)
+}
+
+// Input is what a summariser sees. People and Transcript are health
 // information.
 type Input struct {
 	Call       Call
-	Client     ClientName
+	People     CallPeople
 	Transcript dialpad.Transcript
 }
 

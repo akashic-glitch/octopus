@@ -23,10 +23,10 @@ func (o oneTranscript) Transcript(context.Context, string) (dialpad.Transcript, 
 	return o.tr, nil
 }
 
-type oneClient struct{ name babyshark.ClientName }
+type onePeople struct{ p babyshark.CallPeople }
 
-func (o oneClient) ClientName(context.Context, string) (babyshark.ClientName, error) {
-	return o.name, nil
+func (o onePeople) CallPeople(context.Context, babyshark.Call) (babyshark.CallPeople, error) {
+	return o.p, nil
 }
 
 func previewRig(fake *llmtest.Fake) previewDeps {
@@ -36,7 +36,7 @@ func previewRig(fake *llmtest.Fake) previewDeps {
 			{Speaker: "Jo Bloggs", Staff: true, Text: "Hi Edith, it's Jo."},
 			{Speaker: "Edith Carrow", Text: "I fell on Tuesday."},
 		}}},
-		Clients:    oneClient{babyshark.ClientName{First: "Edith", Last: "Carrow"}},
+		People:     onePeople{babyshark.CallPeople{Client: babyshark.Name{First: "Edith", Last: "Carrow"}}},
 		Summariser: &babyshark.ModelSummariser{Client: fake},
 		CanCall:    fake != nil,
 	}

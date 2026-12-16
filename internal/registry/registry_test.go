@@ -135,8 +135,12 @@ func TestBuild(t *testing.T) {
 // a field map names a field that doesn't exist, or a default isn't valid.
 func TestSourceRegistryMatchesObjects(t *testing.T) {
 	reg := registrytest.Registry("") // panics on any problem
-	if reg["CREATE_RISK"].Mode != registry.ModeLive || reg["CLINICAL_EVENT"].Mode != registry.ModeShadow {
-		t.Errorf("modes: CREATE_RISK %s, CLINICAL_EVENT %s", reg["CREATE_RISK"].Mode, reg["CLINICAL_EVENT"].Mode)
+	// Every type in source is Shadow (2026-12-15): a deploy sets an org's
+	// modes to these, and production starts in Shadow.
+	for key, at := range reg {
+		if at.Mode != registry.ModeShadow {
+			t.Errorf("%s is %s in source, want Shadow", key, at.Mode)
+		}
 	}
 	ce := reg["CLINICAL_EVENT"]
 	if ce.TargetObject != "Clinicial_Indicator__c" || ce.Specs["reportedBy"].Name != "Reported_By_Internal__c" {

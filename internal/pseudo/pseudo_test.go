@@ -201,3 +201,49 @@ func TestFullNameForms(t *testing.T) {
 		t.Errorf("Restore = %q %v", got, err)
 	}
 }
+
+func TestAddresses(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"She lives at 12 High Street, Penrith.", "She lives at [ADDRESS_1], Penrith."},
+		{"Moved to unit 4/7 Banksia cres last week.", "Moved to [ADDRESS_1] last week."},
+		{"Moved to 4/7 Banksia Cres. last week.", "Moved to [ADDRESS_1]. last week."},
+		{"The GP is at 210-214 Great Western Hwy now.", "The GP is at [ADDRESS_1] now."},
+		{"Her daughter is on Banksia Crescent.", "Her daughter is on [ADDRESS_1]."},
+		{"Then Main Road was closed.", "Then [ADDRESS_1] was closed."},
+		{"12 High Street and 12 High street again.", "[ADDRESS_1] and [ADDRESS_1] again."},
+		{"Walked 2 blocks down the road.", "Walked 2 blocks down the road."},
+		{"Steps: 3\nGarden Path Walk: fine", "Steps: 3\nGarden Path Walk: fine"}, // not across lines
+		{"Lives with: Son\nRoad safety: good", "Lives with: Son\nRoad safety: good"},
+		{"Mary Smith lives at 3 Smith Street.", "[CLIENT] lives at [ADDRESS_1]."}, // the address wins over the surname inside it
+		// Not addresses:
+		{"Gave 2 Panadol at 3pm, BP 120/80.", "Gave 2 Panadol at 3pm, BP 120/80."},
+		{"Dr Patel rang about the fall on the main road.", "Dr Patel rang about the fall on the main road."},
+		{"Took 2 Weeks off.", "Took 2 Weeks off."},
+		{"She saw the Stroke Way of Life group.", "She saw the Stroke Way of Life group."}, // "Way" needs a number
+	} {
+		p := people()
+		if got := p.Apply(tc.in).Text; got != tc.want {
+			t.Errorf("Apply(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	p := people()
+	d := p.Apply("Lives at 12 High Street. Fell at home.")
+	if got, err := p.Restore("Fell at [ADDRESS_1]."); err != nil || got != "Fell at 12 High Street." {
+		t.Errorf("Restore = %q, %v", got, err)
+	}
+	if got, ok := d.Locate("Lives at [ADDRESS_1]."); !ok || got != "Lives at 12 High Street." {
+		t.Errorf("Locate = %q, %v", got, ok)
+	}
+}
+
+func TestNotes(t *testing.T) {
+	p := New([]Person{
+		{Role: Client, Names: Names("Mary", "Smith")},
+		{Role: Contact, Names: Names("Anita", "Patel"), Note: "the client's GP"},
+		{Role: Contact, Names: Names("Susan", "Pike")},
+	})
+	notes := p.Notes()
+	if len(notes) != 1 || notes["[CONTACT_1]"] != "the client's GP" {
+		t.Errorf("notes %v", notes)
+	}
+}

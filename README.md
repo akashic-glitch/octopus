@@ -228,3 +228,6 @@ classification, summary and excerpts, with names put back. Nothing is
 written to Salesforce. This is how the privacy officer examines the
 pseudonymisation (CLAUDE.md, decision 2026-12-15). The output is health
 information: handle it like the call itself.
+
+What's replaced, what gets through and why is in
+[docs/pseudonymisation.md](docs/pseudonymisation.md).
